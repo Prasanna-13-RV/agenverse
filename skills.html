@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#14191e">
+    <link rel="icon" href="data:,">
+    <title>AgenVerse — Skills</title>
+    <link rel="stylesheet" href="/app.css">
+  </head>
+  <body>
+    <header class="page-header">
+      <a class="brand" href="/" aria-label="AgenVerse office">
+        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
+        <span><strong>agenverse</strong><small>AI WORKFORCE OFFICE</small></span>
+      </a>
+      <nav class="page-nav" aria-label="Main">
+        <a href="/">Office</a>
+        <a href="/agents.html">Agents</a>
+        <a href="/skills.html" aria-current="page">Skills</a>
+        <a href="/settings.html">Settings</a>
+        <a href="/help.html">Help</a>
+      </nav>
+    </header>
+    <main class="page">
+      <h1>Skills</h1>
+      <p class="lead">Save reusable Markdown instructions, such as the Jira issue types to use for test cases. Select one or more skills for a cabin in Settings.</p>
+      <p>Only add instructions you trust. Selected skills are sent to the cabin's AI agents; they do not grant access or bypass approvals. Do not include secrets.</p>
+      <div class="notice" id="skill-message" role="status" aria-live="polite" hidden></div>
+      <section class="section">
+        <h2 id="editor-title">New skill</h2>
+        <form id="skill-form">
+          <div class="field"><label for="skill-name">Name</label><input id="skill-name" type="text" maxlength="100" required></div>
+          <div class="field"><label for="skill-file">Import Markdown file</label><input id="skill-file" type="file" accept=".md,text/markdown,text/plain"><small>Import replaces the text below; you can also paste or edit it directly.</small></div>
+          <div class="field"><label for="skill-content">Instructions</label><textarea id="skill-content" rows="16" maxlength="20000" required></textarea><small>Up to 20,000 characters per skill.</small></div>
+          <div class="row"><button class="btn btn-primary" type="submit">Save skill</button><button class="btn" type="button" id="skill-reset">New skill</button></div>
+        </form>
+      </section>
+      <section class="section">
+        <h2>Saved skills</h2>
+        <div id="skill-list"></div>
+      </section>
+    </main>
+    <script type="module" src="/src/skills.js"></script>
+  </body>
+</html>

@@ -1,0 +1,14 @@
+{
+  "name": "agenverse-office",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@microsoft/copilot-sdk": "^2.0.6",
+    "three": "0.180.0"
+  }
+}

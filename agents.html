@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#14191e">
+    <link rel="icon" href="data:,">
+    <title>AgenVerse — Agents</title>
+    <link rel="stylesheet" href="/app.css">
+  </head>
+  <body>
+    <header class="page-header">
+      <a class="brand" href="/" aria-label="AgenVerse office">
+        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
+        <span><strong>agenverse</strong><small>AI WORKFORCE OFFICE</small></span>
+      </a>
+      <nav class="page-nav" aria-label="Main">
+        <a href="/">Office</a>
+        <a href="/agents.html" aria-current="page">Agents</a>
+        <a href="/skills.html">Skills</a>
+        <a href="/settings.html">Settings</a>
+        <a href="/help.html">Help</a>
+      </nav>
+    </header>
+    <main class="page">
+      <h1>Agents</h1>
+      <p class="lead">Every agent the Chiefs have created, with its model and what it is doing. Agents exist only while a task runs; finished tasks stay in the history below.</p>
+      <div class="notice" id="page-message" role="status" aria-live="polite" hidden></div>
+
+      <section class="section" aria-labelledby="now-title">
+        <h2 id="now-title">Current agents</h2>
+        <div class="toolbar">
+          <label class="sr-only" for="filter-cabin">Filter by cabin</label>
+          <select id="filter-cabin"><option value="">All cabins</option></select>
+          <label class="sr-only" for="filter-state">Filter by state</label>
+          <select id="filter-state">
+            <option value="">Any state</option><option value="working">Working</option><option value="waiting">Needs you</option><option value="done">Done</option><option value="failed">Failed</option><option value="idle">Idle</option>
+          </select>
+          <span class="chip" id="live-chip">Connecting…</span>
+        </div>
+        <div class="table-wrap">
+          <table class="table">
+            <caption class="sr-only">Agents in all cabins</caption>
+            <thead><tr><th scope="col">Agent</th><th scope="col">Cabin</th><th scope="col">Model</th><th scope="col">Status</th><th scope="col">Doing</th><th scope="col">Tokens</th></tr></thead>
+            <tbody id="agent-rows"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="section" aria-labelledby="ext-title">
+        <h2 id="ext-title">Other Copilot sessions on this computer</h2>
+        <div id="external-sessions"></div>
+      </section>
+
+      <section class="section" aria-labelledby="history-title">
+        <h2 id="history-title">Task history</h2>
+        <div class="table-wrap">
+          <table class="table">
+            <caption class="sr-only">Previous tasks</caption>
+            <thead><tr><th scope="col">When</th><th scope="col">Cabin</th><th scope="col">Request</th><th scope="col">Result</th><th scope="col">Agents</th></tr></thead>
+            <tbody id="history-rows"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="/src/agents.js"></script>
+  </body>
+</html>
