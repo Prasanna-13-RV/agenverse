@@ -120,6 +120,51 @@ test('unchanged agent state does not cause extra Firestore writes', async () => 
   assert.equal(transactions, 1);
 });
 
+test('changes during relay startup are published after the initial snapshot', async () => {
+  const { office } = fixture();
+  let listener;
+  let subscribed = false;
+  office.engine.onChange = (callback) => {
+    subscribed = true;
+    listener = callback;
+    return () => { subscribed = false; };
+  };
+  office.prompts.where = () => ({ onSnapshot: () => () => {} });
+  let state = 'idle';
+  const published = [];
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  office.publish = async () => {
+    published.push(state);
+    if (published.length === 1) await gate;
+    office.lastWrite = Date.now() - 2_000;
+  };
+  const started = office.start();
+  assert.equal(subscribed, true);
+  state = 'working';
+  listener();
+  release();
+  await started;
+  try {
+    for (let attempt = 0; published.length < 2 && attempt < 100; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.deepEqual(published, ['idle', 'working']);
+  } finally {
+    await office.stop();
+  }
+  assert.equal(subscribed, false);
+});
+
+test('failed relay startup unsubscribes from engine changes', async () => {
+  const { office } = fixture();
+  let subscribed = false;
+  office.engine.onChange = () => { subscribed = true; return () => { subscribed = false; }; };
+  office.publish = async () => { throw new Error('test startup failure'); };
+  await assert.rejects(office.start(), /test startup failure/);
+  assert.equal(subscribed, false);
+});
+
 test('revoked users cannot start remote tasks even if their prompt was queued', async () => {
   const { office, request, documents, calls } = fixture();
   documents.set(request.path, { status: 'queued', uid: 'revoked', email: 'revoked@worldline.com', instanceId: office.instanceId, cabinId: 'one', prompt: 'Do work', expiresAt: { toMillis: () => Date.now() + 10_000 } });
@@ -153,4 +198,12 @@ test('guest shares use expiring unguessable links and can be rotated or revoked'
   assert.ok(documents.has(secondPath));
   await office.revokeShare();
   assert.equal(documents.has(secondPath), false);
+});
+
+test('share URL configuration errors are actionable client errors', () => {
+  const { office } = fixture();
+  assert.throws(() => office.createShare(undefined), (error) =>
+    error.status === 400 && /AGENVERSE_REMOTE_PUBLIC_URL/.test(error.message));
+  assert.throws(() => office.createShare('http://example.test'), (error) =>
+    error.status === 400 && /HTTPS/.test(error.message));
 });

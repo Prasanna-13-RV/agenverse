@@ -4,7 +4,7 @@ import { KeepAwake } from './keep-awake.mjs';
 
 const LEASE_MS = 45_000;
 const HEARTBEAT_MS = 20_000;
-const UPDATE_MS = 5_000;
+const UPDATE_MS = 2_000;
 const SHARE_MS = 60 * 60_000;
 
 export function remoteSnapshot(snapshot) {
@@ -76,9 +76,15 @@ export class RemoteOffice {
 
   createShare(remoteUrl) {
     let url;
-    try { url = new URL(remoteUrl); } catch { throw new Error('Set AGENVERSE_REMOTE_PUBLIC_URL to your HTTPS phone website.'); }
+    try { url = new URL(remoteUrl); } catch {
+      const error = new Error('Set AGENVERSE_REMOTE_PUBLIC_URL to your deployed HTTPS phone website in .env, then restart the laptop server.');
+      error.status = 400;
+      throw error;
+    }
     if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
-      throw new Error('AGENVERSE_REMOTE_PUBLIC_URL must be an HTTPS URL without credentials, a query, or a fragment.');
+      const error = new Error('AGENVERSE_REMOTE_PUBLIC_URL must be an HTTPS URL without credentials, a query, or a fragment.');
+      error.status = 400;
+      throw error;
     }
     const operation = this.writeQueue.then(async () => {
       if (this.closed) throw new Error('Remote office is stopped.');
@@ -193,8 +199,17 @@ export class RemoteOffice {
   }
 
   async start() {
-    await this.publish();
     this.unsubscribeEngine = this.engine.onChange(() => this.schedule());
+    this.publishing = true;
+    try {
+      await this.publish();
+    } catch (error) {
+      this.unsubscribeEngine();
+      throw error;
+    } finally {
+      this.publishing = false;
+    }
+    if (this.dirty) this.schedule();
     this.unsubscribePrompts = this.prompts.where('status', '==', 'queued').onSnapshot(
       (snapshot) => {
         for (const change of snapshot.docChanges()) {

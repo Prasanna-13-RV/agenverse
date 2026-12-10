@@ -435,6 +435,7 @@ export class CabinEngine {
       model: agent.model,
       workingDirectory: rt.workDir,
       enableConfigDiscovery: true,
+      extensions: { enabled: false },
       mcp: { disabledServers: delegateOnly ? rt.chiefDisabled : rt.disabled },
       tools: { definitions: tools, availableTools: delegateOnly ? ['custom:*'] : this.#allowedTools(cabin) },
       instructions: { skipCustomInstructions: true, onDemandDiscovery: false },

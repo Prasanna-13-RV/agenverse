@@ -79,6 +79,22 @@ test('local server authenticates reads and requires a same-origin session for mu
       method, headers: { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
+    const streamAbort = new AbortController();
+    const stream = await fetch(`${origin}/api/cabins/stream`, { headers: { Cookie: cookie }, signal: streamAbort.signal });
+    const reader = stream.body.getReader();
+    try {
+      assert.match(new TextDecoder().decode((await reader.read()).value), /data: /);
+      assert.equal((await json(`/api/cabins/${initialCabins[0].id}`, 'PATCH', { name: 'Live update test' })).status, 200);
+      const timeout = setTimeout(() => streamAbort.abort(), 5000);
+      try {
+        let received = '';
+        while (!received.includes('Live update test')) {
+          const part = await reader.read();
+          if (part.done) throw new Error('Cabin stream ended before the update.');
+          received += new TextDecoder().decode(part.value);
+        }
+      } finally { clearTimeout(timeout); }
+    } finally { streamAbort.abort(); }
     const first = join(directory, 'first');
     const second = join(directory, 'second');
     await mkdir(first);

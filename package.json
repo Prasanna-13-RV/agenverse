@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node start.mjs",
+    "start:testing": "node dev.mjs",
     "login:superadmin": "node superadmin-login.mjs",
     "prestart": "npm run build",
     "dev": "node dev.mjs",

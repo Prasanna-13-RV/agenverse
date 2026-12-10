@@ -20,6 +20,8 @@ test('Vite dev server serves the React entry for every legacy page route', async
     env: {
       ...process.env,
       PORT: String(port),
+      AGENVERSE_AUTH_MODE: 'local',
+      AGENVERSE_REMOTE_OFFICE_ID: '',
       AGENVERSE_DATA_DIR: join(directory, 'settings'),
       AGENVERSE_ACTIVITY_DIR: join(directory, 'activity'),
     },

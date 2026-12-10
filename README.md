@@ -10,6 +10,10 @@ AgenVerse runs the 3D office animation locally in the browser. The optional remo
 
 Both `npm run dev` and `npm start` load `.env`. Environment variables already set by the shell or host take precedence. Firebase mode signs in with a Firebase user account; it does not require a service-account key or Application Default Credentials.
 
+For testing UI changes, run `npm run start:testing` (the development server with Vite hot reload). It uses the same Firebase project, office ID, accounts, and local data as the normal server: prompts and edits are real. Stop `npm start` first; both use port 4173 by default and only one desktop relay can own an office. Restart the testing server after changing server code or `.env`.
+
+Cabin sessions disable Copilot's standalone extension surface to avoid a runtime initialization error; configured MCP servers and AgenVerse's custom tools remain available.
+
 ## Firebase phone relay
 
 The relay is optional. Configure a Firebase project with Firestore and Email/Password Authentication enabled. Register a Firebase web app and use its web app config for the `VITE_FIREBASE_*` values below. Use the same office ID on the laptop, Firestore rules, and phone build.
@@ -37,7 +41,7 @@ Other users register on the laptop sign-in page with an `@worldline.com` address
 
 **Trust boundary:** Approved users have Firestore permissions to operate the relay from a client. They can imitate a relay or alter its status and prompt processing from another device; the rules do not establish a trusted laptop identity. Use this only with trusted approved users. Strong device authentication requires a trusted backend or device pairing design.
 
-The relay publishes a minimal status snapshot when cabin or agent state changes, coalescing rapid updates to at most one update every five seconds. It also writes a heartbeat about every 20 seconds; the phone treats the laptop as offline when the last heartbeat is over 45 seconds old. The relay listens for queued prompts through a Firestore real-time listener.
+The relay publishes a minimal status snapshot when cabin or agent state changes, coalescing rapid updates to at most one update every two seconds. It also writes a heartbeat about every 20 seconds; the phone treats the laptop as offline when the last heartbeat is over 45 seconds old. The relay listens for queued prompts through a Firestore real-time listener.
 
 ### Phone web build
 
@@ -73,7 +77,7 @@ Pending requests appear on the owner's phone **while the remote site is open**. 
 
 ## Firebase usage and limits
 
-Animation is local (`src/main.js`); it does not make Firebase requests per frame. The phone subscribes to the current office state with Firestore `onSnapshot`, not a polling loop. The relay publishes only status snapshots and a heartbeat. Writes are therefore driven by actual status changes (coalesced to five seconds) plus the roughly 20-second heartbeat—not by the frame rate.
+Animation is local (`src/main.js`); it does not make Firebase requests per frame. The phone subscribes to the current office state with Firestore `onSnapshot`, not a polling loop. The relay publishes only status snapshots and a heartbeat. Writes are therefore driven by actual status changes (coalesced to two seconds) plus the roughly 20-second heartbeat—not by the frame rate. A shorter batching interval can increase usage during busy periods.
 
 As a rough implementation-specific estimate, eight hours of an unchanged but connected office means about 1,440 heartbeat writes. Each heartbeat also reads the state document in a Firestore transaction; one connected phone receives the snapshot update. That is roughly 1,440 writes and 2,880 reads (laptop transaction reads plus phone listener reads), before initial connection, reconnects, status changes, prompt traffic, membership checks, or security-rule reads. This is an estimate, not a free-tier guarantee. Check [current Firestore quotas](https://firebase.google.com/docs/firestore/quotas) and monitor actual usage in Firebase; limits and other services' plans can change.
 

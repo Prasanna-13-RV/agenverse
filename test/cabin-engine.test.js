@@ -657,6 +657,9 @@ test('a finished task can be continued in the same cabin by resuming the same ag
   assert.equal(round, 1);
   const resumedChief = sessions.find((entry) => entry.resumed && entry.options.name.endsWith('Chief'));
   assert.equal(resumedChief.sessionId, sessions[0].sessionId, 'the Chief resumes its original session');
+  assert.ok(sessions.some((entry) => !entry.resumed));
+  assert.ok(sessions.every((entry) => entry.options.extensions?.enabled === false));
+  assert.ok(sessions.every((entry) => entry.options.enableConfigDiscovery === true));
   assert.match(engine.getMission(id).summary, /Chief v2/);
   assert.equal(engine.getMission(id).agents.length, 3, 'new agents join the same mission');
 

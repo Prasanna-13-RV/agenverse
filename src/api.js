@@ -26,12 +26,17 @@ export function useCabins() {
     let pollTimer;
     let reconnectTimer;
     let closed = false;
+    let updateVersion = 0;
 
     const poll = async () => {
+      const version = ++updateVersion;
       try {
-        setState(await api('/api/cabins/state'));
+        const snapshot = await api('/api/cabins/state');
+        if (closed || version !== updateVersion) return;
+        setState(snapshot);
         setConnection('polling');
       } catch {
+        if (closed || version !== updateVersion) return;
         setConnection('offline');
       }
     };
@@ -43,7 +48,9 @@ export function useCabins() {
         clearInterval(pollTimer);
         pollTimer = null;
         try {
-          setState(JSON.parse(event.data));
+          const snapshot = JSON.parse(event.data);
+          updateVersion += 1;
+          setState(snapshot);
           setConnection('live');
         } catch (error) {
           console.error('Bad cabin update', error);
@@ -52,7 +59,10 @@ export function useCabins() {
       source.onerror = () => {
         source?.close();
         setConnection('reconnecting');
-        if (!pollTimer) pollTimer = setInterval(poll, 4000);
+        if (!pollTimer) {
+          void poll();
+          pollTimer = setInterval(poll, 4000);
+        }
         reconnectTimer = setTimeout(connect, 5000);
       };
     };
