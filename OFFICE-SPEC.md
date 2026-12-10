@@ -4,15 +4,15 @@ Read this first. Update it when an architectural decision changes.
 
 ## Concept
 
-AgenVerse is a local 3D office for running teams of AI agents. The unit is the **cabin**: one Chief agent plus the agents it creates for a task. Agents exist only while a mission runs. Nothing in the office is simulated: every agent, state, model, question, approval and change shown is derived from real server state, which in turn comes from real provider sessions. GitHub Copilot is the only provider that can execute tasks.
+AgenVerse is a local 3D office for running teams of AI agents. The unit is the **cabin**: one Chief agent plus the agents it creates for a task. Every displayed agent, state, model, question, approval and change is derived from real server state, which in turn comes from real provider sessions. The lounge and its break animations are decorative representations, not actual agent activities. GitHub Copilot is the only provider that can execute tasks.
 
 ## Runtime
 
-- Three.js 0.180 from the local `three` package (ES modules, import map). No bundler, no CDN.
-- Node.js standard-library HTTP server on `127.0.0.1:4173` (`PORT` overrides). Entry: `server.mjs`.
-- Auth: a random access code printed at start is exchanged at `/login.html` for an HttpOnly, SameSite=Strict session cookie held in memory. Every route except the login page, its script/CSS and the token-protected Claude hook requires the cookie; non-GET requests also require the exact same-origin `Origin`; the `Host` must match. JSON bodies ≤ 64 KB.
-- Static files: only `index/settings/agents/skills/help/login.html`, `app.css`, `src/*.js` and the Three.js build.
-- Persistence: `%LOCALAPPDATA%\AgenVerse` (or `AGENVERSE_DATA_DIR`): `cabins.json`, `cabin-missions.json` (last 25 missions), `stages/` (staged project copies). `agenverse/data/` (or `AGENVERSE_ACTIVITY_DIR`) holds the provider event log used by the optional Claude hook bridge.
+- React 19 and Three.js 0.180 are bundled by Vite 8. React owns the page routes and Office UI; Three.js owns the imperative 3D scene, mounted and disposed with the Office component lifecycle. No CDN.
+- `npm run dev` runs Vite middleware through the Node server for local development. `npm run build` writes the production app to `dist/`; `npm start` builds first, then starts the Node.js standard-library HTTP server on `127.0.0.1:4173` (`PORT` overrides). `npm test` builds the app and runs the Node test suite.
+- Auth defaults to local mode: a random access code printed at start is exchanged at `/login.html` for an HttpOnly, SameSite=Strict session cookie held in memory. Optional Firebase mode supports administrator-provisioned password accounts. In either mode, the login route and app assets are public; protected routes require a session. Non-GET API requests require the exact same-origin `Origin`; the `Host` must match. JSON bodies ≤ 64 KB. The server remains localhost-only; neither mode is safe to expose publicly without a separate remote-access design.
+- The legacy `.html` route names remain as compatibility paths into the React app. Production serves only the generated app entry and allowlisted `dist/assets/*`, plus `app.css`; Vite source modules are served only in development.
+- Persistence: `%LOCALAPPDATA%\AgenVerse` (or `AGENVERSE_DATA_DIR`): `cabins.json`, `cabin-missions.json` (last 25 detailed missions, including prompts and logs), `task-history.json` (metadata archive), `stages/` (staged project copies). The archive records started mission IDs, cabin IDs, approximate device categories, status, staged-change state and timestamps, not prompts or output. Requests rejected before a mission starts are not archived. The two history files are written separately, not as one transaction. `agenverse/data/` (or `AGENVERSE_ACTIVITY_DIR`) holds the provider event log used by the optional Claude hook bridge.
 
 ## Server modules (`server/`)
 
@@ -27,7 +27,18 @@ AgenVerse is a local 3D office for running teams of AI agents. The unit is the *
 | `mcp-discovery.mjs` | Reads `~/.copilot/mcp-config.json`; returns only name, type, host and whether credentials exist. |
 | `provider-service.mjs` | Copilot auth + model catalog (`getAuthStatus`, `listModels`), Claude CLI auth check, LibreChat check. |
 | `provider-adapters.mjs`, `activity-store.mjs`, `claude-hook-bridge.mjs` | Event normalisation and the append-only event log (used by `/status.json`, `/events`, `/sessions`, Claude hooks). Redaction helpers live here. |
-| `local-auth.mjs`, `secret-store.mjs`, `json-store.mjs` | Local auth, DPAPI-encrypted LibreChat key, atomic JSON writes. |
+| `local-auth.mjs`, `firebase-auth.mjs`, `secret-store.mjs`, `json-store.mjs` | Local access-code and optional Firebase authentication, DPAPI-encrypted LibreChat key, atomic JSON writes. |
+
+## Optional Firebase authentication
+
+Firebase mode requires Node.js 22 or newer and is intended for a single local server, not a deployed or shared backend. It is not a laptop pairing protocol. To configure it:
+
+1. Use a Firebase project approved for this purpose, enable Email/Password authentication, and create the initial administrator's `@worldline.com` password account in Firebase Authentication. Independently verify the administrator's identity and use a strong password. Copy that account's UID, not its password.
+2. Provide Firebase Admin application-default credentials with the permissions required to manage users in that project. For a service-account key, set `GOOGLE_APPLICATION_CREDENTIALS` to its path outside the repository. Never commit or share the key. Restrict access to the project and its credentials.
+3. Before starting `npm start`, set `AGENVERSE_AUTH_MODE=firebase`, `AGENVERSE_FIREBASE_PROJECT_ID`, `AGENVERSE_FIREBASE_WEB_API_KEY` (the project's web API key), `AGENVERSE_FIREBASE_ADMIN_UID` (the verified bootstrap account), and `AGENVERSE_FIREBASE_OFFICE_ID` (a unique 1–64 character identifier containing letters, digits, `_` or `-`). Give each separate office a distinct ID. Changing an office ID requires granting access again.
+4. Sign in at `/login.html`; the Admin link leads to `/admin.html`. The administrator creates each new Firebase user with a temporary password, independently verifies their identity, and delivers that password through an approved secure channel. Existing Firebase accounts are not automatically adopted or reset by this dashboard. Users must change the temporary password before proceeding. New users also need an explicit office grant. Resetting a password requires another change; suspension revokes access and restoring requires a new temporary password.
+
+Only the configured bootstrap UID is a super-admin. Other accounts require server-controlled Firebase custom claims, the exact approved `@worldline.com` address, and an office grant; entering an email address alone does not grant access. Changing the Firebase email does not transfer approval. Credentials are checked against Firebase; session cookies are held only in the local server's memory and expire after eight hours or on restart. The server checks account status on requests and closes streams on access changes; it does not cancel already-running tasks when a user is suspended. Firebase's email verification and reset delivery are not used; the administrator is responsible for out-of-band identity verification and recovery. No phone/device presence tracking or cross-server session revocation is implemented. Firebase usage and account limits apply.
 
 ## Mission flow
 
@@ -40,7 +51,7 @@ AgenVerse is a local 3D office for running teams of AI agents. The unit is the *
 6. Permission policy: reads/writes inside the stage are auto-approved; read-only MCP calls only if the cabin opts in; hook/extension/memory/workflow requests are rejected; everything else (commands, MCP writes, URLs, paths outside the stage) becomes an approval the owner must decide. Approval details are redacted and truncated.
 7. On finish the stage is diffed; changes make the mission `review`. Apply writes selected files, refusing any whose original changed after the snapshot (those stay staged). Reject deletes the stage.
 8. Stop sets a flag, rejects pending questions/approvals, aborts all sessions and, after 10 s, stops the client.
-9. A new task supersedes prior visible agents but retains task history. Removing an agent stops it and its delegated descendants and hides them while keeping the mission log; removing the Chief stops the mission. Clear memory requires an idle cabin and resolved staged changes and permanently deletes the cabin's retained mission history and recorded Copilot sessions. Session identifiers not retained in history, other tools' data, and external changes cannot be cleared.
+9. A new task supersedes prior visible agents but retains task history. Removing an agent stops it and its delegated descendants and hides them while keeping the mission log; removing the Chief stops the mission. Clear memory requires an idle cabin and resolved staged changes and permanently deletes the cabin's retained mission history, metadata archive entries and recorded Copilot sessions. Session identifiers not retained in history, other tools' data, and external changes cannot be cleared.
 
 ## HTTP API (all authenticated)
 
@@ -48,18 +59,21 @@ AgenVerse is a local 3D office for running teams of AI agents. The unit is the *
 
 Skills and defaults: `GET|POST /api/skills`, `PUT|DELETE /api/skills/:id`, `GET|PUT /api/cabin-defaults`. Skill deletion is blocked while any cabin uses it. `DELETE /api/missions/:id/agents/:agentId` removes an agent from the cabin without deleting logs; `DELETE /api/cabins/:id/memory` permanently clears the cabin's retained mission history and recorded Copilot sessions.
 
+`GET /api/task-history` returns the local metadata archive. Device categories are inferred from browser request headers, can be inaccurate or spoofed, and do not identify a physical device or a logged-in session.
+
 ## 3D office (`src/`)
 
-- `cabin-office.js`: floating oak slab with up to 12 glass-walled plots in a 4×3 grid. Plots 0–7 are Chiefs' cabins; 8–11 are read-only cabins for other Copilot apps. Small teams use the original Chief desk and eight agent desks. Larger teams use a round collaboration table, and cabins and plot spacing grow with the number of agents. Crowded labels may be hidden to avoid overlap. Characters and activity reflect real agent state; the table does not simulate communication. Floating badges count questions, approvals and pending changes.
+- `cabin-office.js`: floating oak slab with up to 12 glass-walled plots in a 4×3 grid. Plots 0–7 are Chiefs' cabins; 8–11 are read-only cabins for other Copilot apps. Small teams use the original Chief desk and eight agent desks. Larger teams use a round collaboration table with a laptop per seat. Cabins grow independently in width and depth and include a colorful lounge with a sofa and carrom board. Up to five idle, completed, or stopped agents sit in the lounge; additional agents stay at their desks. Working, waiting, and failed agents remain at their workstations, and all status labels continue to reflect actual server state. Lounge and carrom poses are visual only and do not imply real games or communication. Crowded labels may be hidden to avoid overlap. Floating badges count questions, approvals and pending changes.
 - `camera.js`: orthographic three-quarter camera; free 360° orbit, pan (right/middle drag, arrow keys/WASD), wide zoom, `F`/Home fit-all, animated `focusCabin`/`focusAgent`, double-click to focus, reduced-motion aware.
 - `character.js`, `furniture.js`: low-poly characters, chairs, desks and props (shared geometry/materials, batched where possible).
-- UI: `main.js` (wiring, sleep rule: no active work and no activity for 3 minutes, no pending items), `ui-cabins.js` (cabin list, task dock), `ui-side.js` (Needs you with Approve all / Live / Agent with message box / Logs tabs), `ui-logs.js` (log viewer with filters), `ui-review.js` (diff review), `dom.js` (helpers incl. image paste/drop tray; text is always set through `textContent`), `settings.js`, `agents.js`, `login.js`. Pins over the 3D view mark agents that need you.
-- The 3D view sits between the side panels so no cabin is hidden behind them; panels collapse with `L`/`I`.
+- UI: React entry and route shell: `src/main.jsx`, `src/App.jsx`, `src/Layout.jsx`, `src/Pages.jsx`, and `src/Office.jsx`. `src/api.js` owns the React data hooks, API client and display formatting. The Office scene remains a Three.js imperative subsystem and follows React mount/unmount. Its behavior includes status-driven lounge seating, cabin/task controls, Inbox/Live/Agent/Logs, staged review, external read-only sessions, notifications, and attention pins.
+- The 3D view sits between the side panels so no cabin is hidden behind them; panels collapse with `L`/`I`. On compact screens the panels start closed and only one opens at a time; the navigation, task dock and pages adapt to narrow viewports. The Agents page filters the metadata archive by device category and outcome; recent detailed missions are displayed separately.
 
 Palette: background `#11151b`, oak floor, cream/glass walls, brass `#c69b58` accents; cabin accents `#5b91c9 #6e9b86 #d58973 #d2a84f #8b83bd #c77d9a #547c91 #8b9873`. Status colours: idle grey, working green, waiting amber, done sage, failed red, review violet.
 
 ## Known limitations (do not hide these)
 
+- The server is local-only. Hosting the frontend does not connect a phone to the laptop: a secure hosted relay and an outbound laptop connector with pairing and authorization are not implemented. Device login/presence tracking and remote task delivery are also not implemented. Do not send company prompts or results through external hosting without the necessary approval.
 - Only Copilot can run tasks. Claude/LibreChat cabins refuse tasks.
 - Jira/Confluence/GitLab flows depend on the user's MCP servers and Copilot's ability to authenticate them non-interactively; not verified against the real servers in this repository's tests. OAuth servers need a one-time sign-in through Copilot; Copilot sessions take about 25 s before MCP servers connect.
 - Messages reach only agents that are still running; a finished agent is continued with `POST /api/missions/:id/agents/:agentId/continue {message, images?}`, which resumes its stored Copilot session (`client.resumeSession(agent.sessionId, …)`) in the same mission, re-supplying tools, permissions and system message (they are not stored with the session). Images go only to the Chief at task start (and to the agent you message or continue).

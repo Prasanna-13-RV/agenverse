@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { validateWorkspaceFolders } from './workspace-stage.mjs';
+import { deviceTypeFromHeaders } from './device-type.mjs';
 
 const IMAGE_BODY_LIMIT = 30 * 1024 * 1024; // up to 4 images of 5 MB, base64-encoded
 const PICK_SCRIPT = [
@@ -167,7 +168,7 @@ export async function handleCabinApi({ request, response, pathname, engine, cabi
   const start = route(/^\/api\/cabins\/([A-Za-z0-9-]+)\/missions$/);
   if (start && method === 'POST') {
     const body = await readJsonBody(request, IMAGE_BODY_LIMIT);
-    sendJson(response, 202, await engine.startMission(start[1], body?.request, body?.images));
+    sendJson(response, 202, await engine.startMission(start[1], body?.request, body?.images, deviceTypeFromHeaders(request.headers)));
     return true;
   }
   const command = route(/^\/api\/cabins\/([A-Za-z0-9-]+)\/command$/);
@@ -178,6 +179,10 @@ export async function handleCabinApi({ request, response, pathname, engine, cabi
   }
   if (pathname === '/api/missions' && method === 'GET') {
     sendJson(response, 200, engine.listMissions());
+    return true;
+  }
+  if (pathname === '/api/task-history' && method === 'GET') {
+    sendJson(response, 200, engine.listTaskHistory());
     return true;
   }
   const message = route(/^\/api\/missions\/([a-f0-9-]+)\/agents\/([A-Za-z0-9-]+)\/message$/);

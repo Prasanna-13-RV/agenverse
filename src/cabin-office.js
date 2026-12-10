@@ -4,7 +4,7 @@ import {
 } from './furniture.js';
 import { createCharacterKit, createSeatedCharacter } from './character.js';
 import { createCabinCamera, CABIN_VIEW_DIRECTION } from './camera.js';
-import { createOfficeLayout, layoutPlots, visibleLabelIds, MAX_AGENT_DESKS, CABIN_WIDTH, CABIN_DEPTH, PLOT_COUNT } from './office-layout.js';
+import { assignLoungeSeats, createOfficeLayout, layoutPlots, visibleLabelIds, MAX_AGENT_DESKS, CABIN_WIDTH, CABIN_DEPTH, PLOT_COUNT } from './office-layout.js';
 
 export { CABIN_WIDTH, CABIN_DEPTH };
 const PITCH_X = 19.5;
@@ -154,13 +154,6 @@ function createScreenAssets() {
       c.textAlign = 'center';
       c.fillText('!', w / 2, 112);
     }),
-    sleeping: make((c) => {
-      c.fillStyle = '#0b0f14';
-      c.fillRect(0, 0, w, h);
-      c.fillStyle = '#5f6d8f';
-      c.font = '700 34px Arial, sans-serif';
-      c.fillText('z z z', 82, 96);
-    }),
   };
   textures.working.wrapT = THREE.RepeatWrapping;
   textures.working.repeat.set(1, 0.31);
@@ -214,35 +207,60 @@ function buildStatic(cabin, layout) {
 
   const info = {};
   const chairColor = accent.clone().multiplyScalar(0.42).lerp(new THREE.Color(0x4c5558), 0.35).getHex();
-  if (layout.mode === 'table') {
-    batch.cyl(layout.tableRadius, layout.tableRadius, 0.16, 0x765238, [0, 1.2, 0], { finish: 'satin' });
-    batch.cyl(layout.tableRadius - 0.08, layout.tableRadius - 0.08, 0.035, 0xc69b58, [0, 1.105, 0], { finish: 'metal' });
-    batch.cyl(layout.tableRadius * 0.42, layout.tableRadius * 0.5, 1.08, dark, [0, 0.56, 0], { finish: 'satin' });
-    batch.cyl(layout.tableRadius * 0.7, layout.tableRadius * 0.7, 0.07, accentHex, [0, 0.08, 0], { finish: 'metal' });
-    layout.seats.forEach((seat, index) => {
-      info[index] = { chairZ: seat.chairZ, keyboardZ: seat.keyboardZ, screens: [] };
-      batch.at(seat.x, 0, seat.z, seat.yaw, () => {
-        addSeatChair(batch, { color: chairColor });
+  batch.at(layout.workspaceX, 0, 0, 0, () => {
+    if (layout.mode === 'table') {
+      batch.cyl(layout.tableRadius, layout.tableRadius, 0.16, 0x765238, [0, 1.2, 0], { finish: 'satin' });
+      batch.cyl(layout.tableRadius - 0.08, layout.tableRadius - 0.08, 0.035, 0xc69b58, [0, 1.105, 0], { finish: 'metal' });
+      batch.cyl(layout.tableRadius * 0.42, layout.tableRadius * 0.5, 1.08, dark, [0, 0.56, 0], { finish: 'satin' });
+      batch.cyl(layout.tableRadius * 0.7, layout.tableRadius * 0.7, 0.07, accentHex, [0, 0.08, 0], { finish: 'metal' });
+      layout.seats.forEach((seat, index) => {
+        info[index] = { chairZ: seat.chairZ, keyboardZ: seat.keyboardZ, screens: [{ x: 0, y: 1.65, z: -2.05, yaw: 0, width: 0.72, height: 0.43 }] };
+        batch.at(seat.x, 0, seat.z, seat.yaw, () => {
+          addSeatChair(batch, { color: chairColor });
+          batch.rbox(0.9, 0.07, 0.58, 0x303b48, 0.025, [0, 1.325, -1.72], { finish: 'satin' });
+          batch.rbox(0.8, 0.5, 0.06, 0x303b48, 0.025, [0, 1.65, -2.05], { finish: 'satin' });
+          batch.rbox(0.56, 0.015, 0.24, 0xa2b4bc, 0.01, [0, 1.368, -1.7]);
+        });
       });
-    });
-  } else {
-    layout.agentSlots.forEach((slot, index) => {
-      batch.at(slot.x, 0, slot.z, slotYaw(), () => {
-        info[index] = addWorkDesk(batch, { accent: accentHex, variant: index, monitorYaw: MONITOR_YAW });
-        batch.at(0, 0, info[index].chairZ, 0, () => addSeatChair(batch, { color: chairColor }));
+    } else {
+      layout.agentSlots.forEach((slot, index) => {
+        batch.at(slot.x, 0, slot.z, slotYaw(), () => {
+          info[index] = addWorkDesk(batch, { accent: accentHex, variant: index, monitorYaw: MONITOR_YAW });
+          batch.at(0, 0, info[index].chairZ, 0, () => addSeatChair(batch, { color: chairColor }));
+        });
       });
-    });
-    batch.at(CHIEF_SLOT.x, 0, CHIEF_SLOT.z, slotYaw(), () => {
-      info.chief = addWorkDesk(batch, { chief: true, accent: 0xc69b58, monitorYaw: MONITOR_YAW });
-      batch.at(0, 0, info.chief.chairZ, 0, () => addSeatChair(batch, { color: 0x3a4650, executive: true }));
-    });
-    batch.rbox(6.4, 0.045, 3.4, 0x2f3a44, 0.08, [CHIEF_SLOT.x, 0.05, CHIEF_SLOT.z + 0.45], { finish: 'satin' });
-  }
+      batch.at(CHIEF_SLOT.x, 0, CHIEF_SLOT.z, slotYaw(), () => {
+        info.chief = addWorkDesk(batch, { chief: true, accent: 0xc69b58, monitorYaw: MONITOR_YAW });
+        batch.at(0, 0, info.chief.chairZ, 0, () => addSeatChair(batch, { color: 0x3a4650, executive: true }));
+      });
+      batch.rbox(6.4, 0.045, 3.4, 0x2f3a44, 0.08, [CHIEF_SLOT.x, 0.05, CHIEF_SLOT.z + 0.45], { finish: 'satin' });
+    }
+  });
 
-  batch.at(layout.mode === 'table' ? hw - 2.5 : 4.4, 0, hd - 0.45, Math.PI, () => addBookshelf(batch, 3.2, 2.5, cabin.seed));
+  const loungeX = layout.width / 2 - 4;
+  batch.at(loungeX, 0, 0, 0, () => {
+    batch.rbox(6.5, 0.04, 8.5, 0xf0c7a6, 0.06, [0, 0.06, 0], { finish: 'satin' });
+    batch.rbox(4.1, 0.35, 1.4, 0x8c79b6, 0.16, [0, 0.64, 3.25], { finish: 'satin' });
+    batch.rbox(4.2, 1.15, 0.3, 0x8c79b6, 0.12, [0, 1.1, 3.95], { finish: 'satin' });
+    for (const x of [-2, 2]) batch.rbox(0.3, 0.75, 1.5, 0x76639e, 0.1, [x, 0.82, 3.25], { finish: 'satin' });
+    batch.rbox(2.2, 0.16, 2.2, 0xb77c55, 0.06, [0, 1.16, -1.25], { finish: 'satin' });
+    batch.rbox(1.85, 0.025, 1.85, 0xf4dcae, 0.03, [0, 1.255, -1.25]);
+    for (const x of [-0.75, 0.75]) for (const z of [-2, -0.5]) {
+      batch.cyl(0.12, 0.12, 0.015, 0x543b36, [x, 1.28, z]);
+    }
+    for (const [x, z, color] of [[-0.18, -1.2, 0xf1eee4], [0.05, -1.28, 0x343b44], [0.23, -1.1, 0xef755f]]) {
+      batch.cyl(0.12, 0.12, 0.035, color, [x, 1.3, z], { finish: 'satin' });
+    }
+    for (const x of [-0.8, 0.8]) for (const z of [-2.05, -0.45]) batch.box(0.12, 1.06, 0.12, 0x5c4c48, [x, 0.53, z]);
+    for (const seat of layout.loungeSeats.slice(3)) {
+      batch.at(seat.x - loungeX, 0, seat.z, seat.yaw, () => addSeatChair(batch, { color: 0x719f99 }));
+    }
+  });
+
+  batch.at(layout.workspaceX + 4.4, 0, hd - 0.45, Math.PI, () => addBookshelf(batch, 3.2, 2.5, cabin.seed));
   batch.at(-hw + 0.8, 0, hd - 0.9, 0, () => addPottedPlant(batch, 1.15));
-  batch.at(hw - 0.8, 0, layout.mode === 'table' ? -hd + 0.9 : 0.2, 0, () => addPottedPlant(batch, 0.9, 0xb98a5b));
-  batch.at(-hw + 0.7, 0, layout.mode === 'table' ? -hd + 0.9 : -2.9, 0, () => addPottedPlant(batch, 0.62, 0xd9c29c));
+  batch.at(hw - 0.8, 0, -hd + 0.9, 0, () => addPottedPlant(batch, 0.9, 0xb98a5b));
+  batch.at(-hw + 0.7, 0, -hd + 0.9, 0, () => addPottedPlant(batch, 0.62, 0xd9c29c));
   const group = batch.build();
   group.traverse((object) => { object.userData.cabinId = cabin.id; });
   return { group, info };
@@ -276,12 +294,12 @@ function createCabin(office, data) {
   rebuildStatic(office, cabin);
 
   const glassHeight = WALL_HEIGHT - 0.15;
-  const hw = CABIN_WIDTH / 2;
-  const hd = CABIN_DEPTH / 2;
+  const hw = cabin.layout.width / 2;
+  const hd = cabin.layout.depth / 2;
   const walls = [
-    { normal: new THREE.Vector3(0, 0, 1), position: [0, glassHeight / 2 + 0.55, hd], rotation: 0, width: CABIN_WIDTH - 0.3 },
-    { normal: new THREE.Vector3(-1, 0, 0), position: [-hw, glassHeight / 2 + 0.55, 0], rotation: Math.PI / 2, width: CABIN_DEPTH - 0.3 },
-    { normal: new THREE.Vector3(1, 0, 0), position: [hw, glassHeight / 2 + 0.55, 0], rotation: Math.PI / 2, width: CABIN_DEPTH - 0.3 },
+    { normal: new THREE.Vector3(0, 0, 1), position: [0, glassHeight / 2 + 0.55, hd], rotation: 0, width: cabin.layout.width - 0.3 },
+    { normal: new THREE.Vector3(-1, 0, 0), position: [-hw, glassHeight / 2 + 0.55, 0], rotation: Math.PI / 2, width: cabin.layout.depth - 0.3 },
+    { normal: new THREE.Vector3(1, 0, 0), position: [hw, glassHeight / 2 + 0.55, 0], rotation: Math.PI / 2, width: cabin.layout.depth - 0.3 },
   ];
   for (const wall of walls) {
     const pane = new THREE.Mesh(office.assets.glassGeometry, office.assets.glassMaterial);
@@ -340,7 +358,7 @@ function rebuildStatic(office, cabin, teamSize = cabin.layout.teamSize, hasChief
   const newSlots = [];
   const makeSlot = (x, z, slotInfo, isChief, yaw = slotYaw()) => {
     const anchor = new THREE.Group();
-    anchor.position.set(x, 0, z);
+    anchor.position.set(x + layout.workspaceX, 0, z);
     anchor.rotation.y = yaw;
     anchor.userData.cabinId = cabin.id;
     const screens = slotInfo.screens.map((definition) => {
@@ -540,18 +558,18 @@ function drawBadges(cabin, badges) {
   });
 }
 
-function screenStateFor(office, entry) {
+function screenStateFor(entry) {
   if (!entry) return 'off';
   const { state } = entry.data;
   if (state === 'working') return 'working';
   if (state === 'waiting') return 'waiting';
   if (state === 'failed') return 'failed';
-  return office.sleeping ? 'sleeping' : 'idle';
+  return 'idle';
 }
 
 function updateScreens(office, cabin) {
   const apply = (slot, entry) => {
-    const material = office.screens.materials[screenStateFor(office, entry)];
+    const material = office.screens.materials[screenStateFor(entry)];
     for (const mesh of slot.screens) mesh.material = material;
   };
   const byId = (slot) => [...cabin.agents.values()].find((entry) => entry.slot === slot);
@@ -583,7 +601,7 @@ export async function createCabinOffice({ scene, renderer, camera, controls, con
     glassGeometry: new THREE.PlaneGeometry(1, 1),
     planeGeometry: new THREE.PlaneGeometry(1, 1),
   };
-  const office = { assets, screens, kit, sleeping: false };
+  const office = { assets, screens, kit };
   const cabins = new Map();
   const pendingAgents = new Map();
   const pendingBoards = new Map();
@@ -693,7 +711,7 @@ export async function createCabinOffice({ scene, renderer, camera, controls, con
   track(emptySign);
 
   /* lights */
-  const hemisphere = track(new THREE.HemisphereLight(0xffe9cf, 0x4a423b, 1.9));
+  track(new THREE.HemisphereLight(0xffe9cf, 0x4a423b, 1.9));
   const key = new THREE.DirectionalLight(0xffe2bf, 3.1);
   key.position.set(-26, 58, -34);
   key.castShadow = true;
@@ -706,11 +724,6 @@ export async function createCabinOffice({ scene, renderer, camera, controls, con
   track(key.target);
   const fill = track(new THREE.DirectionalLight(0xbcd4ff, 0.55));
   fill.position.set(40, 30, -30);
-  const lightBase = { hemisphere: hemisphere.intensity, key: key.intensity, fill: fill.intensity };
-  const dayBackground = new THREE.Color(BACKGROUND);
-  const nightBackground = new THREE.Color(0x090c11);
-  let dim = 0;
-
   function fitShadowCamera(box) {
     const shadowCamera = key.shadow.camera;
     key.updateMatrixWorld();
@@ -915,7 +928,6 @@ export async function createCabinOffice({ scene, renderer, camera, controls, con
         slot.anchor.add(character.root);
         entry = { character, slot: slotKey, data: agent, activity: null };
         cabin.agents.set(agent.id, entry);
-        character.setSleeping(office.sleeping);
       } else if (entry.slot !== slotKey) {
         slot.anchor.add(entry.character.root);
         entry.character.root.position.set(0, 0, slot.info.chairZ);
@@ -934,6 +946,21 @@ export async function createCabinOffice({ scene, renderer, camera, controls, con
         entry.activity = activity;
         entry.character.setActivity(activity);
       }
+    }
+    const lounge = assignLoungeSeats([...cabin.agents.values()].map((entry) => entry.data), cabin.layout.loungeSeats);
+    for (const entry of cabin.agents.values()) {
+      const seat = lounge.get(entry.data.id);
+      const slot = entry.slot === 'chief' ? cabin.chiefSlot : cabin.slots[entry.slot];
+      if (seat) {
+        cabin.group.add(entry.character.root);
+        entry.character.root.position.set(seat.x, 0, seat.z);
+        entry.character.root.rotation.set(0, seat.yaw, 0);
+      } else {
+        slot.anchor.add(entry.character.root);
+        entry.character.root.position.set(0, 0, slot.info.chairZ);
+        entry.character.root.rotation.set(0, 0, 0);
+      }
+      entry.character.setRelaxation(seat ? (cabin.layout.loungeSeats.indexOf(seat) < 3 ? 'sofa' : 'game') : null);
     }
     updateScreens(office, cabin);
     drawSign(cabin);
@@ -1146,25 +1173,11 @@ export async function createCabinOffice({ scene, renderer, camera, controls, con
     if (cabin) drawBadges(cabin, badges || {});
   }
 
-  function setSleeping(value) {
-    office.sleeping = Boolean(value);
-    for (const cabin of cabins.values()) {
-      for (const entry of cabin.agents.values()) entry.character.setSleeping(office.sleeping);
-      updateScreens(office, cabin);
-    }
-  }
-
   const cameraDirection = new THREE.Vector3();
   const labelPosition = new THREE.Vector3();
   function update(delta, time) {
     const dt = Math.min(Math.max(delta || 0, 0), 0.1);
     rig.update(dt);
-
-    dim += ((office.sleeping ? 1 : 0) - dim) * (1 - Math.exp(-dt * 2.5));
-    hemisphere.intensity = lightBase.hemisphere * (1 - dim * 0.62);
-    key.intensity = lightBase.key * (1 - dim * 0.68);
-    fill.intensity = lightBase.fill * (1 - dim * 0.5);
-    scene.background.copy(dayBackground).lerp(nightBackground, dim);
 
     screens.textures.working.offset.y = (screens.textures.working.offset.y + dt * 0.1) % 1;
     const uiScale = clamp(1.15 / camera.zoom ** 0.75, 0.5, 1.5);
@@ -1256,7 +1269,6 @@ export async function createCabinOffice({ scene, renderer, camera, controls, con
     focusAgent,
     fitAll: () => fitAll(),
     getAgentScreenPosition,
-    setSleeping,
     update,
     resize,
     dispose,

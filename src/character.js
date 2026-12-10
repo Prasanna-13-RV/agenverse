@@ -299,7 +299,6 @@ const SEATED_STATUS = {
   done: '#8fd0e8',
   failed: '#e0786c',
   stopped: '#7c8683',
-  sleeping: '#7e8ec4',
 };
 const SKIN = [0xf1c9a8, 0xdcab83, 0xc68e66, 0x9a684c, 0xf5d9c2, 0x7d5442];
 const HAIR = [0x2f2623, 0x6a4934, 0x1f2224, 0x9a6b3f, 0xc29a5d, 0x5a3f3a, 0xb8512f, 0x8d8f93];
@@ -658,7 +657,7 @@ export function createSeatedCharacter(kit, { id, name, role, isChief = false, ac
   };
   const target = { lean: 0, pitch: 0.1, yaw: 0, roll: 0, bob: 0, left: kbLeft.clone(), right: mouse.clone(), typing: 0 };
   const lifecycle = { age: 0, leaving: false, gone: false, leaveAge: 0 };
-  const status = { state: 'idle', sleeping: false, celebrate: 0, checkFor: 0, activity: null };
+  const status = { state: 'idle', relaxation: null, celebrate: 0, checkFor: 0, activity: null };
   const scratch = {
     a: new THREE.Vector3(), b: new THREE.Vector3(), c: new THREE.Vector3(), dir: new THREE.Vector3(), pole: new THREE.Vector3(), q: new THREE.Quaternion(),
   };
@@ -699,7 +698,6 @@ export function createSeatedCharacter(kit, { id, name, role, isChief = false, ac
 
   function chooseTargets(time) {
     const phase = look.phase;
-    const sleepy = status.sleeping && (status.state === 'idle' || status.state === 'stopped' || status.state === 'done');
     target.bob = 0;
     target.typing = 0;
     target.left.copy(kbLeft);
@@ -717,10 +715,16 @@ export function createSeatedCharacter(kit, { id, name, role, isChief = false, ac
       target.right.set(0.36, 1.12, -0.4);
       return;
     }
-    if (sleepy) {
-      target.lean = -0.3; target.pitch = 0.6 + Math.sin(time * 0.8 + phase) * 0.03; target.yaw = 0.1; target.roll = 0.2;
-      target.left.set(-0.32, keyboardY, kbZ - 0.1);
-      target.right.set(0.32, keyboardY, kbZ - 0.1);
+    if (status.relaxation === 'game') {
+      target.lean = -0.08; target.pitch = 0.16; target.yaw = Math.sin(time * 0.7 + phase) * 0.08; target.roll = 0;
+      target.left.set(-0.3, 1.35, -0.65);
+      target.right.set(0.3 + Math.sin(time * 1.8 + phase) * 0.08, 1.35, -0.68);
+      return;
+    }
+    if (status.relaxation === 'sofa') {
+      target.lean = 0.1; target.pitch = -0.04; target.yaw = Math.sin(time * 0.7 + phase) * 0.14; target.roll = 0.03;
+      target.left.set(-0.42, 1.18, -0.42);
+      target.right.set(0.42, 1.18, -0.42);
       return;
     }
     if (status.state === 'working') {
@@ -766,14 +770,11 @@ export function createSeatedCharacter(kit, { id, name, role, isChief = false, ac
         status.checkFor = 6;
       }
       status.state = state;
-      displayStatus = status.sleeping && (state === 'idle' || state === 'stopped' || state === 'done') ? 'sleeping' : state;
+      displayStatus = state;
       drawPill();
     },
-    setSleeping(value) {
-      if (value === status.sleeping) return;
-      status.sleeping = value;
-      displayStatus = value && ['idle', 'stopped', 'done'].includes(status.state) ? 'sleeping' : status.state;
-      drawPill();
+    setRelaxation(value) {
+      status.relaxation = value;
     },
     setActivity(text) {
       const clean = typeof text === 'string' ? text.replace(/\s+/g, ' ').trim() : '';
@@ -843,12 +844,11 @@ export function createSeatedCharacter(kit, { id, name, role, isChief = false, ac
 
       const markerType = status.state === 'failed' ? 'alert'
         : status.state === 'waiting' ? 'question'
-          : status.checkFor > 0 ? 'check'
-            : status.sleeping && ['idle', 'stopped', 'done'].includes(status.state) ? 'zzz' : null;
+          : status.checkFor > 0 ? 'check' : null;
       marker.visible = markerType !== null;
       if (markerType) {
         marker.material = kit.markers[markerType];
-        const bounce = markerType === 'zzz' ? Math.sin(time * 1.5) * 0.12 : Math.abs(Math.sin(time * 4)) * 0.18;
+        const bounce = Math.abs(Math.sin(time * 4)) * 0.18;
         marker.position.set(1.05 * uiScale, (3.15 + bounce) * look.height, 0);
         marker.scale.setScalar(0.8 * uiScale);
       }

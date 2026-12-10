@@ -12,6 +12,7 @@ node_modules/
 !.env.example
 *.local
 credentials.json
+*-firebase-adminsdk-*.json
 .claude-hook-token
 *.pem
 *.key
@@ -24,6 +25,7 @@ yarn-debug.log*
 pnpm-debug.log*
 /coverage/
 /dist/
+/.tsupgrader/
 
 # Operating system files
 .DS_Store

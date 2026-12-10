@@ -1,0 +1,5 @@
+{
+  "buildCommand": "npm run build:remote",
+  "outputDirectory": "dist",
+  "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }]
+}

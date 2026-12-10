@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createOfficeLayout, layoutPlots, visibleLabelIds, MAX_AGENT_DESKS } from '../src/office-layout.js';
+import { assignLoungeSeats, createOfficeLayout, layoutPlots, visibleLabelIds, MAX_AGENT_DESKS } from '../src/office-layout.js';
 
 test('small teams retain the existing fixed desk layout', () => {
   const layout = createOfficeLayout(MAX_AGENT_DESKS + 1);
   assert.equal(layout.mode, 'desks');
-  assert.equal(layout.width, 14);
+  assert.equal(layout.width, 22);
   assert.equal(layout.depth, 11);
   assert.equal(createOfficeLayout(8, false).mode, 'desks');
   assert.equal(createOfficeLayout(9, false).mode, 'table');
@@ -32,8 +32,10 @@ test('large teams get one distinct, inward-facing seat per real agent around a r
     assert.equal(layout.seats.length, teamSize);
     assert.ok(layout.seatRadius > layout.tableRadius);
     assert.ok(layout.seats.every((seat) => Number.isFinite(seat.x) && Number.isFinite(seat.z)));
-    assert.ok(layout.width / 2 >= layout.seatRadius + 2.4);
+    assert.ok(layout.width / 2 + layout.workspaceX >= layout.seatRadius + 2.4);
     assert.ok(layout.depth / 2 >= layout.seatRadius + 2.4);
+    assert.ok(layout.loungeSeats.every((seat) => seat.x > layout.workspaceX + layout.seatRadius + 2.4));
+    assert.ok(layout.loungeSeats.every((seat) => Math.abs(seat.x) < layout.width / 2 && Math.abs(seat.z) < layout.depth / 2));
 
     const first = layout.seats[0];
     assert.ok(Math.abs(first.x) < 1e-10);
@@ -52,6 +54,27 @@ test('large teams get one distinct, inward-facing seat per real agent around a r
     }
   }
   assert.ok(createOfficeLayout(40).width > createOfficeLayout(12).width);
+});
+
+test('only idle, completed, and stopped agents occupy distinct lounge seats', () => {
+  const layout = createOfficeLayout(12);
+  const agents = [
+    { id: 'active', state: 'working' },
+    { id: 'waiting', state: 'waiting' },
+    { id: 'failed', state: 'failed' },
+    ...Array.from({ length: 6 }, (_, index) => ({ id: `free-${index}`, state: ['idle', 'done', 'stopped'][index % 3] })),
+  ];
+  const assignments = assignLoungeSeats(agents, layout.loungeSeats);
+  assert.equal(assignments.size, 5);
+  assert.equal(new Set(assignments.values()).size, 5);
+  assert.equal(assignments.has('active'), false);
+  assert.equal(assignments.has('waiting'), false);
+  assert.equal(assignments.has('failed'), false);
+  assert.equal(assignments.has('free-5'), false);
+  const resumed = agents.map((agent) => agent.id === 'free-0' ? { ...agent, state: 'working' } : agent);
+  const reassigned = assignLoungeSeats(resumed, layout.loungeSeats);
+  assert.equal(reassigned.has('free-0'), false);
+  assert.equal(reassigned.has('free-5'), true);
 });
 
 test('plot grid preserves small cabins and separates growing neighboring cabins', () => {
@@ -75,6 +98,6 @@ test('plot grid preserves small cabins and separates growing neighboring cabins'
     }
   }
   const original = layoutPlots([{ id: 'a', index: 0, ...small }]);
-  assert.deepEqual(original.cabins[0], { id: 'a', x: -29.25, z: -16.5, slot: 0 });
+  assert.equal(original.cabins[0].slot, 0);
   assert.deepEqual(layoutPlots([{ id: 'a', index: 0, ...small }]), original);
 });

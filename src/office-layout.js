@@ -4,6 +4,20 @@ export const CABIN_DEPTH = 11;
 export const PLOT_COLUMNS = 4;
 export const PLOT_COUNT = 12;
 const PLOT_GAP = 5.5;
+const LOUNGE_WIDTH = 8;
+
+export function isLoungeState(state) {
+  return state === 'idle' || state === 'done' || state === 'stopped';
+}
+
+export function assignLoungeSeats(agents, seats) {
+  const assignments = new Map();
+  for (const agent of agents) {
+    if (assignments.size >= seats.length) break;
+    if (isLoungeState(agent.state)) assignments.set(agent.id, seats[assignments.size]);
+  }
+  return assignments;
+}
 
 const DESK_SLOTS = [];
 for (const [row, z] of [[0, -3.6], [1, -0.5]]) {
@@ -12,14 +26,26 @@ for (const [row, z] of [[0, -3.6], [1, -0.5]]) {
 
 export function createOfficeLayout(teamSize = 0, hasChief = true) {
   const count = Math.max(0, Math.floor(Number(teamSize) || 0));
+  const workspaceX = -LOUNGE_WIDTH / 2;
+  const loungeSeats = (width) => {
+    const x = width / 2 - LOUNGE_WIDTH / 2;
+    return [
+      { x: x - 1.15, z: 3.2, yaw: 0 },
+      { x, z: 3.2, yaw: 0 },
+      { x: x + 1.15, z: 3.2, yaw: 0 },
+      { x, z: -3.1, yaw: Math.PI },
+      { x, z: 0.6, yaw: 0 },
+    ];
+  };
   if (count <= MAX_AGENT_DESKS + (hasChief ? 1 : 0)) {
-    return { mode: 'desks', teamSize: count, hasChief, width: CABIN_WIDTH, depth: CABIN_DEPTH, agentSlots: DESK_SLOTS.map((slot) => ({ ...slot })) };
+    const width = CABIN_WIDTH + LOUNGE_WIDTH;
+    return { mode: 'desks', teamSize: count, hasChief, width, depth: CABIN_DEPTH, workspaceX, loungeSeats: loungeSeats(width), agentSlots: DESK_SLOTS.map((slot) => ({ ...slot })) };
   }
 
   // Use chord length, not arc length, so neighboring full-size chairs have clearance.
   const seatRadius = Math.max(3.35, 2 / (2 * Math.sin(Math.PI / count)));
   const tableRadius = seatRadius - 1.25;
-  const width = Math.max(CABIN_WIDTH, 2 * (seatRadius + 2.4));
+  const width = Math.max(CABIN_WIDTH, 2 * (seatRadius + 2.4)) + LOUNGE_WIDTH;
   const depth = Math.max(CABIN_DEPTH, 2 * (seatRadius + 2.4));
   const seats = Array.from({ length: count }, (_, index) => {
     const yaw = (index / count) * Math.PI * 2;
@@ -31,7 +57,7 @@ export function createOfficeLayout(teamSize = 0, hasChief = true) {
       keyboardZ: -1.1,
     };
   });
-  return { mode: 'table', teamSize: count, hasChief, width, depth, tableRadius, seatRadius, seats };
+  return { mode: 'table', teamSize: count, hasChief, width, depth, workspaceX, loungeSeats: loungeSeats(width), tableRadius, seatRadius, seats };
 }
 
 // Each column/row reserves space for its largest cabin, including vacant plots.

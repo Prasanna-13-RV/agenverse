@@ -17,7 +17,7 @@ test('local server authenticates reads and requires a same-origin session for mu
   const origin = `http://127.0.0.1:${port}`;
   const child = spawn(process.execPath, ['server.mjs'], {
     cwd: new URL('..', import.meta.url),
-    env: { ...process.env, PORT: String(port), AGENVERSE_DATA_DIR: join(directory, 'settings'), AGENVERSE_ACTIVITY_DIR: join(directory, 'activity') },
+    env: { ...process.env, AGENVERSE_AUTH_MODE: 'local', PORT: String(port), AGENVERSE_DATA_DIR: join(directory, 'settings'), AGENVERSE_ACTIVITY_DIR: join(directory, 'activity') },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';
@@ -46,7 +46,14 @@ test('local server authenticates reads and requires a same-origin session for mu
     });
     assert.equal(invalidHost, 403);
     assert.equal((await fetch(`${origin}/events?stream=1`)).status, 401);
-    assert.equal((await fetch(`${origin}/`, { redirect: 'manual' })).status, 303);
+    for (const path of ['/', '/index.html', '/agents.html', '/settings.html', '/skills.html', '/help.html']) {
+      const response = await fetch(`${origin}${path}`, { redirect: 'manual' });
+      assert.equal(response.status, 303, `${path} should require authentication`);
+      assert.equal(response.headers.get('location'), '/login.html');
+    }
+    const publicLogin = await fetch(`${origin}/login.html`);
+    assert.equal(publicLogin.status, 200);
+    assert.match(await publicLogin.text(), /id="root"/);
     const login = (value, requestOrigin = origin) => fetch(`${origin}/api/auth/login`, {
       method: 'POST', headers: { Origin: requestOrigin, 'Content-Type': 'application/json' },
       body: JSON.stringify({ code: value }),
@@ -59,6 +66,11 @@ test('local server authenticates reads and requires a same-origin session for mu
     assert.match(cookie, /HttpOnly/);
     assert.match(cookie, /SameSite=Strict/);
     assert.equal((await fetch(`${origin}/status.json`, { headers: { Cookie: cookie } })).status, 200);
+    for (const path of ['/', '/index.html', '/agents.html', '/settings.html', '/skills.html', '/help.html']) {
+      const page = await fetch(`${origin}${path}`, { headers: { Cookie: cookie } });
+      assert.equal(page.status, 200, `${path} should serve the React app`);
+      assert.match(await page.text(), /id="root"/);
+    }
     const cabins = await fetch(`${origin}/api/cabins/state`, { headers: { Cookie: cookie } });
     assert.equal(cabins.status, 200);
     const initialCabins = (await cabins.json()).cabins;

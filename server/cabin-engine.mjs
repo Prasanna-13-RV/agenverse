@@ -13,6 +13,7 @@ export const LIMITS = { agents: 24, depth: 3, resultChars: 12000, timeoutMs: 30 
 const COST_RANK = { low: 0, medium: 1, high: 2 };
 const ACTIVE = new Set(['starting', 'running']);
 const FILE = 'cabin-missions.json';
+const HISTORY_FILE = 'task-history.json';
 const RISKY_TOOL = /(^|[_-])(delete|remove|merge|approve|protect|reset|cancel|restrict\w*|variable\w*|release\w*|publish|deploy|transfer|archive)([_-]|$)/i;
 const isRiskyTool = (name) => typeof name !== 'string' || !name || RISKY_TOOL.test(name);
 const DENIED_KINDS = new Set(['hook', 'extension-management', 'extension-launch', 'extension-env-access', 'memory', 'workflow']);
@@ -35,6 +36,7 @@ export class CabinEngine {
     this.discoverServers = discoverServers;
     this.persist = persist;
     this.missions = [];
+    this.taskHistory = new Map();
     this.runtimes = new Map();
     this.clearingCabins = new Set();
     this.questions = new Map();
@@ -48,6 +50,12 @@ export class CabinEngine {
   async init() {
     await mkdir(this.stageRoot, { recursive: true });
     if (!this.persist) return;
+    const history = await readJsonFile(HISTORY_FILE, { version: 1, tasks: [] });
+    if (history.version !== 1 || !Array.isArray(history.tasks)) throw new Error('Task history has an unsupported format.');
+    for (const task of history.tasks) {
+      if (!task || typeof task.id !== 'string' || typeof task.cabinId !== 'string') throw new Error('Task history contains an invalid entry.');
+      this.taskHistory.set(task.id, task);
+    }
     const saved = await readJsonFile(FILE, { version: 1, missions: [] });
     if (saved.version !== 1 || !Array.isArray(saved.missions)) throw new Error('Mission history has an unsupported format.');
     this.missions = saved.missions;
@@ -92,8 +100,24 @@ export class CabinEngine {
   #saveNow() {
     if (!this.persist) return Promise.resolve();
     const snapshot = { version: 1, missions: structuredClone(this.missions.slice(-LIMITS.missions)) };
-    this.saveQueue = this.saveQueue.catch(() => {}).then(() => writeJsonFile(FILE, snapshot));
+    this.#syncTaskHistory();
+    const history = { version: 1, tasks: structuredClone([...this.taskHistory.values()]) };
+    this.saveQueue = this.saveQueue.catch(() => {}).then(async () => {
+      await writeJsonFile(FILE, snapshot);
+      await writeJsonFile(HISTORY_FILE, history);
+    });
     return this.saveQueue;
+  }
+
+  #syncTaskHistory() {
+    for (const mission of this.missions) {
+      this.taskHistory.set(mission.id, {
+        id: mission.id, cabinId: mission.cabinId,
+        device: ['mobile', 'desktop'].includes(mission.device) ? mission.device : 'unknown',
+        status: mission.status, changes: mission.changes?.state || 'none',
+        createdAt: mission.createdAt, endedAt: mission.endedAt,
+      });
+    }
   }
 
   async flush() {
@@ -206,8 +230,14 @@ export class CabinEngine {
     }));
   }
 
+  listTaskHistory() {
+    this.#syncTaskHistory();
+    return [...this.taskHistory.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((task) => ({ ...task }));
+  }
+
   // ----- mission lifecycle -----
-  async startMission(cabinId, request, rawImages = []) {
+  async startMission(cabinId, request, rawImages = [], device = 'unknown') {
+    if (!['mobile', 'desktop', 'unknown'].includes(device)) throw failure('Invalid device type.');
     if (this.clearingCabins.has(cabinId)) throw failure('Cabin memory is being cleared.', 409);
     const cabin = this.cabinStore.get(cabinId);
     if (!cabin) throw failure('Cabin not found.', 404);
@@ -238,7 +268,7 @@ export class CabinEngine {
       throw failure('This cabin is busy or has changes awaiting your review.', 409);
     }
     const mission = {
-      id, cabinId, cabinName: cabin.name, request: sanitizeText(request, 500), status: 'starting', provider: 'copilot', chiefModel,
+      id, cabinId, cabinName: cabin.name, request: sanitizeText(request, 500), status: 'starting', provider: 'copilot', chiefModel, device,
       workspace: { mode: cabin.workspace.mode, folder: cabin.workspace.mode === 'local' ? cabin.workspace.path : null,
         folders: cabin.workspace.mode === 'local' ? (cabin.workspace.paths || [cabin.workspace.path]) : [], gitlab: cabin.workspace.mode === 'gitlab' || cabin.workspace.gitlab === true },
       createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), endedAt: null, dismissed: false,
@@ -1084,12 +1114,16 @@ export class CabinEngine {
           await this.flush();
         }
       }
+      this.#syncTaskHistory();
       const before = this.missions;
+      const beforeHistory = new Map(this.taskHistory);
       this.missions = this.missions.filter((mission) => mission.cabinId !== cabinId);
+      for (const [id, task] of this.taskHistory) if (task.cabinId === cabinId) this.taskHistory.delete(id);
       try {
         await this.flush();
       } catch (error) {
         this.missions = before;
+        this.taskHistory = beforeHistory;
         throw error;
       }
       this.#changed();
@@ -1145,6 +1179,7 @@ export class CabinEngine {
       mission.changes = { ...mission.changes, state: 'rejected', decidedAt: new Date().toISOString() };
       if (mission.status === 'review') mission.status = 'completed';
       this.#log(mission, null, 'review', 'You rejected the staged changes. Your project folder was not modified.');
+      await this.flush();
       return { state: 'rejected' };
     }
     if (decision !== 'approve') throw failure('Choose approve or reject.');

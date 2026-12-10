@@ -1,119 +1,14 @@
 <!doctype html>
 <html lang="en">
   <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#14191e">
     <link rel="icon" href="data:,">
     <title>AgenVerse — The Office</title>
-    <link rel="stylesheet" href="/app.css">
   </head>
   <body>
-    <main class="stage" data-left="open" data-right="open">
-      <div id="scene" class="scene" role="img" aria-label="3D office with AI agent cabins. Use the Cabins and Live panels for the same information in text."></div>
-
-      <header class="topbar">
-        <a class="brand" href="/" aria-label="AgenVerse office">
-          <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
-          <span><strong>agenverse</strong><small>AI WORKFORCE OFFICE</small></span>
-        </a>
-        <div class="top-status" id="top-status" aria-live="polite"></div>
-        <nav class="top-actions" aria-label="Main">
-          <button class="btn btn-primary" id="btn-new-task" type="button">＋ <span class="label">New task</span> <kbd>C</kbd></button>
-          <button class="btn" id="btn-notify" type="button" aria-pressed="false">🔔 <span class="label">Alerts off</span></button>
-          <button class="btn" id="btn-inbox" type="button" aria-controls="side-panel">Inbox <span class="count" id="inbox-count" hidden>0</span></button>
-          <a class="btn" href="/agents.html">Agents</a>
-          <a class="btn" href="/skills.html">Skills</a>
-          <a class="btn" href="/settings.html">Settings</a>
-          <a class="btn" href="/help.html">Help</a>
-          <button class="btn btn-icon" id="btn-fit" type="button" title="Show all cabins (F)" aria-label="Show all cabins">⤢</button>
-        </nav>
-      </header>
-
-      <aside class="panel panel-left" id="cabin-panel" aria-label="Cabins">
-        <div class="panel-head">
-          <h2>Cabins</h2>
-          <span>
-            <button class="btn btn-small" id="btn-add-cabin" type="button" title="Add a cabin">＋ Cabin</button>
-            <button class="btn btn-small btn-icon" id="btn-hide-left" type="button" aria-label="Hide cabins panel" title="Hide (L)">‹</button>
-          </span>
-        </div>
-        <div class="panel-body" id="cabin-list"></div>
-      </aside>
-      <button class="btn btn-small panel-handle left" id="btn-show-left" type="button" aria-label="Show cabins panel">› Cabins</button>
-
-      <aside class="panel panel-right" id="side-panel" aria-label="Activity">
-        <div class="tabs" role="tablist">
-          <button class="tab" role="tab" id="tab-inbox" data-tab="inbox" aria-selected="true" title="Questions and approvals that need you">Inbox <span class="count" id="tab-inbox-count" hidden>0</span></button>
-          <button class="tab" role="tab" id="tab-live" data-tab="live" aria-selected="false">Live</button>
-          <button class="tab" role="tab" id="tab-agent" data-tab="agent" aria-selected="false">Agent</button>
-          <button class="tab" role="tab" id="tab-logs" data-tab="logs" aria-selected="false">Logs</button>
-          <button class="tab" role="tab" id="tab-sessions" data-tab="sessions" aria-selected="false" title="Copilot sessions open in other apps (VS Code, Android Studio, CLI)">Sessions <span class="count" id="tab-sessions-count" hidden>0</span></button>
-          <span style="flex:1"></span>
-          <button class="btn btn-small btn-icon" id="btn-wide" type="button" aria-pressed="false" aria-label="Make the activity panel wider" title="Wider panel">↔</button>
-          <button class="btn btn-small btn-icon" id="btn-hide-right" type="button" aria-label="Hide activity panel" title="Hide (I)">›</button>
-        </div>
-        <div class="panel-body" id="side-body" role="tabpanel"></div>
-      </aside>
-      <button class="btn btn-small panel-handle right" id="btn-show-right" type="button" aria-label="Show activity panel">‹ Activity</button>
-
-      <div class="pins" id="pins"></div>
-
-      <section class="dock" id="task-dock" aria-label="New task" hidden>
-        <header>
-          <div><div class="eyebrow">Give a cabin some work</div><h2>New task</h2></div>
-          <button class="btn btn-small btn-icon" id="dock-close" type="button" aria-label="Close">×</button>
-        </header>
-        <form id="dock-form">
-          <div class="cols">
-            <div class="field"><label for="dock-cabin">Cabin</label><select id="dock-cabin" required></select></div>
-          </div>
-          <div class="field" style="margin-top:12px">
-            <label for="dock-request">What should this cabin do?</label>
-            <textarea id="dock-request" maxlength="4000" required placeholder="For example: Complete Jira ticket ABC-123 — read it, plan the work, implement it and review the code."></textarea>
-            <small>The cabin's Chief plans the work, creates only the agents it needs and picks a model for each. Ctrl+Enter to start.</small>
-          </div>
-          <div class="config" id="dock-config"></div>
-          <div class="foot">
-            <div class="notice" id="dock-message" hidden></div>
-            <span style="flex:1"></span>
-            <button class="btn btn-primary" id="dock-start" type="submit">Start task</button>
-          </div>
-        </form>
-      </section>
-
-      <div class="modal" id="review" role="dialog" aria-modal="true" aria-labelledby="review-title" hidden>
-        <div class="sheet">
-          <header>
-            <div><div class="eyebrow" id="review-cabin"></div><h2 id="review-title">Review changes</h2></div>
-            <button class="btn btn-small btn-icon" id="review-close" type="button" aria-label="Close review">×</button>
-          </header>
-          <div class="review-body">
-            <div class="file-list" id="review-files" role="listbox" aria-label="Changed files"></div>
-            <div id="review-diff"></div>
-          </div>
-          <footer>
-            <span class="notice" id="review-note">Your original folder is untouched until you apply changes.</span>
-            <span style="display:flex;gap:8px">
-              <button class="btn btn-danger" id="review-reject" type="button">Reject all</button>
-              <button class="btn btn-primary" id="review-apply" type="button">Apply selected</button>
-            </span>
-          </footer>
-        </div>
-      </div>
-
-      <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-      <div class="load-message" id="load-message" role="status">Preparing your office…</div>
-    </main>
-
-    <script type="importmap">
-      {
-        "imports": {
-          "three": "/vendor/three/build/three.module.js",
-          "three/addons/": "/vendor/three/examples/jsm/"
-        }
-      }
-    </script>
-    <script type="module" src="/src/main.js"></script>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

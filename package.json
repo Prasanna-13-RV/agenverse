@@ -4,11 +4,26 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "node server.mjs",
+    "start": "node start.mjs",
+    "login:superadmin": "node superadmin-login.mjs",
+    "prestart": "npm run build",
+    "dev": "node dev.mjs",
+    "build": "vite build",
+    "build:remote": "vite build --mode remote",
+    "pretest": "npm run build",
     "test": "node --test"
   },
   "dependencies": {
     "@microsoft/copilot-sdk": "^2.0.6",
+    "firebase": "^12.0.0",
+    "firebase-admin": "^14.5.1",
+    "qrcode": "^1.5.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "three": "0.180.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^6.3.1",
+    "vite": "^8.4.1"
   }
 }

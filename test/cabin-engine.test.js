@@ -366,7 +366,39 @@ test('rejecting staged changes leaves the project untouched', async (context) =>
   assert.equal((await engine.decideChanges(id, { decision: 'reject' })).state, 'rejected');
   assert.equal(await readFile(join(source, 'src', 'x.js'), 'utf8'), 'x');
   assert.equal(engine.getMission(id).status, 'completed');
+  assert.equal(engine.listTaskHistory().find((task) => task.id === id).changes, 'rejected');
   await assert.rejects(engine.getChanges(id), /no staged changes|ENOENT/);
+});
+
+test('metadata history survives the mission retention limit and clears with cabin memory', async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), 'agenverse-task-history-'));
+  const previous = process.env.AGENVERSE_DATA_DIR;
+  process.env.AGENVERSE_DATA_DIR = directory;
+  context.after(async () => {
+    if (previous === undefined) delete process.env.AGENVERSE_DATA_DIR;
+    else process.env.AGENVERSE_DATA_DIR = previous;
+    await rm(directory, { recursive: true, force: true });
+  });
+  const { engine } = setup(context, { script: async () => 'Done' });
+  engine.persist = true;
+  await engine.init();
+  for (let index = 0; index < 27; index += 1) {
+    const { id } = await engine.startMission('cabin-test', `Private prompt ${index}`, [], index % 2 ? 'desktop' : 'mobile');
+    await until(() => engine.getMission(id), (mission) => mission.status === 'completed' && mission.endedAt, 'task completion');
+  }
+  await engine.flush();
+  const stored = JSON.parse(await readFile(join(directory, 'task-history.json'), 'utf8'));
+  assert.equal(stored.tasks.length, 27);
+  assert.equal(JSON.stringify(stored).includes('Private prompt'), false);
+  assert.deepEqual(new Set(stored.tasks.map((task) => task.device)), new Set(['mobile', 'desktop']));
+  const restarted = setup(context, { script: async () => 'Done' }).engine;
+  restarted.persist = true;
+  await restarted.init();
+  assert.equal(restarted.listMissions().length, 25);
+  assert.equal(restarted.listTaskHistory().length, 27);
+  await restarted.clearCabinMemory('cabin-test');
+  assert.equal(restarted.listTaskHistory().length, 0);
+  assert.deepEqual(JSON.parse(await readFile(join(directory, 'task-history.json'), 'utf8')).tasks, []);
 });
 
 test('multiple local folders and GitLab are available together with staged review', async (context) => {

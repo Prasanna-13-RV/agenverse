@@ -1,0 +1,186 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Replace the owner UID, requester UID and office ID before merging these rules.
+    function owner() {
+      return request.auth != null && request.auth.uid == 'REPLACE_WITH_OWNER_UID'
+        && request.auth.token.email.matches('^[a-z0-9._%+-]+@worldline\\.com$')
+        && get(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/superAdmins/$(request.auth.uid)).data.uid == request.auth.uid
+        && get(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/superAdmins/$(request.auth.uid)).data.email == request.auth.token.email;
+    }
+    function editor() {
+      return owner() || (request.auth != null
+        && request.auth.token.email.matches('^[a-z0-9._%+-]+@worldline\\.com$')
+        && get(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/members/$(request.auth.uid)).data.approved == true
+        && get(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/members/$(request.auth.uid)).data.uid == request.auth.uid
+        && get(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/members/$(request.auth.uid)).data.email == request.auth.token.email);
+    }
+    function bootstrapIdentity(uid) {
+      return request.auth != null && request.auth.uid == uid
+        && uid == 'REPLACE_WITH_OWNER_UID'
+        && request.auth.token.firebase.sign_in_provider == 'password'
+        && request.auth.token.email.matches('^[a-z0-9._%+-]+@worldline\\.com$');
+    }
+    match /agenverseRemote/REPLACE_WITH_OFFICE_ID/superAdmins/{uid} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+      allow list, update, delete: if false;
+      allow create: if bootstrapIdentity(uid)
+        && request.resource.data.keys().hasOnly(['uid', 'email'])
+        && request.resource.data.keys().hasAll(['uid', 'email'])
+        && request.resource.data.uid == uid
+        && request.resource.data.email == request.auth.token.email
+        && !exists(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/superAdminBootstraps/$(uid))
+        && getAfter(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/superAdminBootstraps/$(uid)).data.uid == uid;
+    }
+    match /agenverseRemote/REPLACE_WITH_OFFICE_ID/superAdminBootstraps/{uid} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+      allow list, update, delete: if false;
+      allow create: if bootstrapIdentity(uid)
+        && request.resource.data.keys().hasOnly(['uid'])
+        && request.resource.data.keys().hasAll(['uid'])
+        && request.resource.data.uid == uid
+        && getAfter(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/superAdmins/$(uid)).data.uid == uid
+        && getAfter(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/superAdmins/$(uid)).data.email == request.auth.token.email;
+    }
+    match /agenverseRemote/REPLACE_WITH_OFFICE_ID/members/{uid} {
+      allow get: if owner() || (request.auth != null && request.auth.uid == uid);
+      allow list: if owner();
+      allow create, update: if owner() && request.resource.data.keys().hasOnly(['email', 'uid', 'approved'])
+        && request.resource.data.keys().hasAll(['email', 'uid', 'approved'])
+        && request.resource.data.email.matches('^[a-z0-9._%+-]+@worldline\\.com$')
+        && request.resource.data.uid is string
+        && request.resource.data.uid == uid
+        && request.resource.data.uid.size() > 0 && request.resource.data.uid.size() <= 128
+        && request.resource.data.approved is bool
+        && (request.resource.data.approved == false
+          || (get(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/registrationRequests/$(request.resource.data.uid)).data.uid == request.resource.data.uid
+            && get(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/registrationRequests/$(request.resource.data.uid)).data.email == request.resource.data.email));
+      allow delete: if false;
+    }
+    match /agenverseRemote/REPLACE_WITH_OFFICE_ID/registrationRequests/{uid} {
+      allow get: if owner() || (request.auth != null && request.auth.uid == uid);
+      allow list: if owner();
+      allow create: if request.auth != null && request.auth.uid == uid
+        && request.auth.token.email.matches('^[a-z0-9._%+-]+@worldline\\.com$')
+        && request.resource.data.keys().hasOnly(['uid', 'email', 'status', 'requestedAt'])
+        && request.resource.data.keys().hasAll(['uid', 'email', 'status', 'requestedAt'])
+        && request.resource.data.uid == uid && request.resource.data.email == request.auth.token.email
+        && request.resource.data.status == 'pending' && request.resource.data.requestedAt == request.time;
+      allow update, delete: if false;
+    }
+    match /agenverseRemote/REPLACE_WITH_OFFICE_ID/state/current {
+      allow get: if editor();
+      allow list: if false;
+      allow create, update: if editor()
+        && request.resource.data.keys().hasOnly(['cabins', 'keepAwake', 'instanceId', 'updatedAt'])
+        && request.resource.data.keys().hasAll(['cabins', 'keepAwake', 'instanceId'])
+        && request.resource.data.cabins is list
+        && request.resource.data.cabins.size() <= 100
+        && request.resource.data.keepAwake is map
+        && request.resource.data.keepAwake.keys().hasOnly(['status', 'error'])
+        && request.resource.data.instanceId is string
+        && request.resource.data.instanceId.size() <= 64
+        && ((!exists(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/state/current)
+             && request.resource.data.updatedAt == request.time)
+          || (request.resource.data.instanceId == resource.data.instanceId
+             && (!('updatedAt' in request.resource.data) || request.resource.data.updatedAt == request.time))
+          || ((!('updatedAt' in resource.data) || resource.data.updatedAt <= request.time - duration.value(45, 's'))
+             && request.resource.data.updatedAt == request.time));
+      allow delete: if false;
+    }
+    match /agenverseRemote/REPLACE_WITH_OFFICE_ID/views/{token} {
+      allow get: if token.matches('^[A-Za-z0-9_-]{43}$')
+        && resource.data.expiresAt > request.time;
+      allow list: if false;
+      allow create, update: if editor() && token.matches('^[A-Za-z0-9_-]{43}$')
+        && request.resource.data.keys().hasOnly(['cabins', 'expiresAt', 'updatedAt'])
+        && request.resource.data.keys().hasAll(['cabins', 'expiresAt', 'updatedAt'])
+        && request.resource.data.cabins is list && request.resource.data.cabins.size() <= 100
+        && request.resource.data.expiresAt is timestamp
+        && request.resource.data.expiresAt > request.time
+        && request.resource.data.expiresAt <= request.time + duration.value(1, 'h')
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if editor();
+    }
+    match /agenverseRemote/REPLACE_WITH_OFFICE_ID/control/session {
+      allow get: if editor();
+      allow list, delete: if false;
+      allow create, update: if editor()
+        && request.resource.data.keys().hasOnly(['enabled', 'instanceId', 'sessionId', 'graceMinutes', 'startedAt', 'heartbeatAt'])
+        && request.resource.data.keys().hasAll(['enabled', 'instanceId', 'sessionId', 'graceMinutes', 'startedAt', 'heartbeatAt'])
+        && request.resource.data.enabled is bool
+        && request.resource.data.sessionId is string
+        && request.resource.data.sessionId.size() >= 16
+        && request.resource.data.sessionId.size() <= 64
+        && request.resource.data.graceMinutes is int
+        && request.resource.data.graceMinutes >= 1
+        && request.resource.data.graceMinutes <= 10
+        && request.resource.data.heartbeatAt == request.time
+        && get(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/state/current).data.instanceId == request.resource.data.instanceId
+        && get(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/state/current).data.updatedAt > request.time - duration.value(45, 's')
+        && ((!exists(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/control/session)
+             && request.resource.data.enabled == true && request.resource.data.startedAt == request.time)
+            || (request.resource.data.sessionId == resource.data.sessionId
+             && request.resource.data.startedAt == resource.data.startedAt
+             && request.resource.data.instanceId == resource.data.instanceId
+             && (request.resource.data.enabled == false
+                 || (resource.data.enabled == true
+                     && resource.data.heartbeatAt > request.time - duration.value(resource.data.graceMinutes, 'm'))))
+            || (request.resource.data.enabled == true && request.resource.data.startedAt == request.time));
+    }
+    match /agenverseRemote/REPLACE_WITH_OFFICE_ID/accessRequests/{uid} {
+      allow get, list: if editor();
+      allow create, update: if request.auth != null
+        && request.auth.uid == 'REPLACE_WITH_REQUESTER_UID'
+        && uid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['uid', 'status', 'requestedAt'])
+        && request.resource.data.keys().hasAll(['uid', 'status', 'requestedAt'])
+        && request.resource.data.uid == uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.requestedAt == request.time
+        && (!exists(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/accessRequests/$(uid))
+            || resource.data.requestedAt <= request.time - duration.value(60, 's'));
+      allow update: if editor()
+        && resource.data.status == 'pending'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+        && request.resource.data.status == 'acknowledged';
+      allow delete: if false;
+    }
+    match /agenverseRemote/REPLACE_WITH_OFFICE_ID/prompts/{promptId} {
+      function requesterApproved() {
+        return (resource.data.uid == 'REPLACE_WITH_OWNER_UID'
+          && get(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/superAdmins/$(resource.data.uid)).data.uid == resource.data.uid
+          && get(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/superAdmins/$(resource.data.uid)).data.email == resource.data.email)
+          || (get(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/members/$(resource.data.uid)).data.approved == true
+          && get(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/members/$(resource.data.uid)).data.uid == resource.data.uid
+          && get(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/members/$(resource.data.uid)).data.email == resource.data.email);
+      }
+      allow get, list: if editor();
+      allow update: if editor()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'prompt'])
+        && !('prompt' in request.resource.data)
+        && ((resource.data.status == 'queued' && (request.resource.data.status == 'rejected'
+            || (request.resource.data.status == 'claimed' && requesterApproved())))
+          || (resource.data.status == 'claimed' && request.resource.data.status in ['started', 'rejected']));
+      allow delete: if false;
+      allow create: if editor()
+        && request.resource.data.keys().hasOnly(['uid', 'email', 'cabinId', 'prompt', 'instanceId', 'status', 'createdAt', 'expiresAt'])
+        && request.resource.data.keys().hasAll(['uid', 'email', 'cabinId', 'prompt', 'instanceId', 'status', 'createdAt', 'expiresAt'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.status == 'queued'
+        && request.resource.data.cabinId is string
+        && request.resource.data.cabinId.size() > 0
+        && request.resource.data.cabinId.size() <= 64
+        && request.resource.data.prompt is string
+        && request.resource.data.prompt.size() > 0
+        && request.resource.data.prompt.size() <= 4000
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.expiresAt is timestamp
+        && request.resource.data.expiresAt > request.time
+        && request.resource.data.expiresAt <= request.time + duration.value(30, 's')
+        && get(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/state/current).data.instanceId == request.resource.data.instanceId
+        && get(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/state/current).data.updatedAt > request.time - duration.value(45, 's');
+    }
+  }
+}

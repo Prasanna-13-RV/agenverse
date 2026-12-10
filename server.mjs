@@ -8,11 +8,15 @@ import { readJsonFile, writeJsonFile } from './server/json-store.mjs';
 import { getAppDataDirectory, SecretStore } from './server/secret-store.mjs';
 import { ActivityStore } from './server/activity-store.mjs';
 import { LocalAuth } from './server/local-auth.mjs';
+import { FirebaseOfficeError } from './server/firebase-auth.mjs';
+import { KeylessOfficeAuth } from './server/keyless-auth.mjs';
+import { FirebaseClientDb } from './server/firebase-client-db.mjs';
 import { CabinStore } from './server/cabin-store.mjs';
 import { CabinEngine } from './server/cabin-engine.mjs';
 import { handleCabinApi } from './server/cabin-routes.mjs';
 import { createExternalSessions } from './server/external-sessions.mjs';
 import { discoverMcpServers } from './server/mcp-discovery.mjs';
+import { RemoteOffice } from './server/remote-office.mjs';
 import { normalizeClaudeHook, PROVIDER_ADAPTERS } from './server/provider-adapters.mjs';
 import {
   checkClaudeCli,
@@ -23,10 +27,23 @@ import {
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const rootPath = resolve(root);
-const threePath = resolve(root, 'node_modules', 'three');
+const distPath = resolve(root, 'dist');
+const devMode = process.env.AGENVERSE_DEV === '1';
+const appRoutePaths = new Set(['/', '/index.html', '/settings.html', '/agents.html', '/skills.html', '/help.html', '/login.html', '/admin.html']);
 const host = '127.0.0.1';
 const port = Number(process.env.PORT || 4173);
 const localAuth = new LocalAuth({ host, port });
+const authMode = process.env.AGENVERSE_AUTH_MODE || 'local';
+if (!['local', 'firebase'].includes(authMode)) throw new Error('AGENVERSE_AUTH_MODE must be local or firebase.');
+let firebaseAuth = null;
+if (authMode === 'firebase') {
+  const projectId = process.env.AGENVERSE_FIREBASE_PROJECT_ID;
+  const apiKey = process.env.AGENVERSE_FIREBASE_WEB_API_KEY;
+  const adminUid = process.env.AGENVERSE_FIREBASE_ADMIN_UID;
+  const officeId = process.env.AGENVERSE_FIREBASE_OFFICE_ID;
+  if (!projectId || !apiKey || !adminUid || !officeId) throw new Error('Firebase project ID, web API key, administrator UID, and office ID are required. Set AGENVERSE_FIREBASE_PROJECT_ID, AGENVERSE_FIREBASE_WEB_API_KEY, AGENVERSE_FIREBASE_ADMIN_UID, and AGENVERSE_FIREBASE_OFFICE_ID in .env or the process environment.');
+  firebaseAuth = new KeylessOfficeAuth({ projectId, apiKey, adminUid, officeId });
+}
 const secretStore = new SecretStore();
 const providerChecks = { claude: null, copilot: null, librechat: null };
 const activityStore = await ActivityStore.open(process.env.AGENVERSE_ACTIVITY_DIR
@@ -45,6 +62,48 @@ const stageRoot = join(getAppDataDirectory(), 'stages');
 const cabinStore = await CabinStore.open();
 const cabinEngine = new CabinEngine({ cabinStore, createClient: (options) => new CopilotClient(options), getCatalog, stageRoot });
 await cabinEngine.init();
+let remoteOffice = null;
+let remoteContext = null;
+let relayStarting = null;
+let relayTimer = null;
+async function stopRelay() {
+  clearInterval(relayTimer);
+  const office = remoteOffice;
+  remoteOffice = null;
+  remoteContext = null;
+  await office?.stop();
+}
+async function startRelay(context) {
+  const officeId = process.env.AGENVERSE_REMOTE_OFFICE_ID;
+  if (!officeId || remoteOffice) return;
+  if (!firebaseAuth || firebaseAuth.officeId !== officeId) throw new Error('Firebase and remote office IDs must match.');
+  if (relayStarting) return relayStarting;
+  relayStarting = (async () => {
+    const office = new RemoteOffice({ db: new FirebaseClientDb(context.db), engine: cabinEngine, officeId,
+      keepAwake: process.env.AGENVERSE_REMOTE_KEEP_AWAKE === '1',
+      authorize: (uid, email) => firebaseAuth.authorized(context, uid, email),
+      onFailure: () => {
+        if (remoteOffice === office) {
+          clearInterval(relayTimer);
+          remoteOffice = null;
+          remoteContext = null;
+        }
+      } });
+    await office.start();
+    remoteOffice = office;
+    remoteContext = context;
+    relayTimer = setInterval(() => {
+      void (async () => {
+        if (context.expires <= Date.now() || !(await firebaseAuth.profile(context))?.officeAccess) {
+          console.error('Remote office relay stopped because its signed-in user no longer has access.');
+          await stopRelay();
+        }
+      })().catch((error) => { console.error('Unable to verify relay authorization:', error.message); void stopRelay(); });
+    }, 60_000);
+    console.log('Remote office relay connected using the signed-in Firebase account.');
+  })();
+  try { await relayStarting; } finally { relayStarting = null; }
+}
 const externalSessions = createExternalSessions({ exclude: () => cabinEngine.ownSessionIds() });
 const forbiddenDirs = [stageRoot, getAppDataDirectory(), activityStore.directory, rootPath];
 
@@ -53,8 +112,12 @@ const mimeTypes = new Map([
   ['.html', 'text/html; charset=utf-8'],
   ['.ico', 'image/x-icon'],
   ['.js', 'text/javascript; charset=utf-8'],
+  ['.mjs', 'text/javascript; charset=utf-8'],
   ['.json', 'application/json; charset=utf-8'],
   ['.map', 'application/json; charset=utf-8'],
+  ['.svg', 'image/svg+xml'],
+  ['.woff', 'font/woff'],
+  ['.woff2', 'font/woff2'],
   ['.svg', 'image/svg+xml'],
 ]);
 
@@ -65,6 +128,19 @@ function sendJson(response, status, value) {
     'X-Content-Type-Options': 'nosniff',
   });
   response.end(JSON.stringify(value));
+}
+
+function sendAuthError(response, error) {
+  if (error instanceof FirebaseOfficeError || error.status) {
+    sendJson(response, error.status || 400, { error: error.message });
+  } else if (['auth/email-already-exists', 'auth/email-already-in-use'].includes(error.code)) {
+    sendJson(response, 409, { error: 'This email is already registered. Contact the administrator.' });
+  } else if (['auth/invalid-credential', 'auth/wrong-password', 'auth/user-not-found', 'auth/user-disabled'].includes(error.code)) {
+    sendJson(response, 401, { error: 'Invalid email or password, or this account is disabled.' });
+  } else {
+    console.error('Firebase authentication operation failed:', error.message);
+    sendJson(response, 503, { error: 'Authentication is unavailable. Check the server logs.' });
+  }
 }
 
 class HttpError extends Error {
@@ -105,6 +181,19 @@ function isSameOrigin(request) {
 async function handleApi(request, response, pathname) {
   if (!isSameOrigin(request)) {
     sendJson(response, 403, { error: 'Cross-origin requests are not allowed.' });
+    return;
+  }
+
+  if (pathname === '/api/remote/share' && request.method === 'POST') {
+    await readJsonBody(request);
+    if (!remoteOffice) throw new HttpError(503, 'Enable the Firebase remote office relay before sharing.');
+    sendJson(response, 200, await remoteOffice.createShare(process.env.AGENVERSE_REMOTE_PUBLIC_URL));
+    return;
+  }
+  if (pathname === '/api/remote/share' && request.method === 'DELETE') {
+    if (!remoteOffice) throw new HttpError(503, 'Enable the Firebase remote office relay before sharing.');
+    await remoteOffice.revokeShare();
+    sendJson(response, 200, { revoked: true });
     return;
   }
 
@@ -234,25 +323,34 @@ function resolveRequest(pathname) {
   }
 
   if (decodedPath.includes('\0') || decodedPath.includes('\\')) return null;
-  if (decodedPath.startsWith('/vendor/three/')) {
-    const relativePath = decodedPath.slice('/vendor/three/'.length);
-    if (!relativePath.endsWith('.js') || !(relativePath.startsWith('build/') || relativePath.startsWith('examples/jsm/'))) return null;
-    const file = resolve(threePath, relativePath);
-    return file.startsWith(`${threePath}${sep}`) ? file : null;
-  }
 
   const relativePath = decodedPath === '/' ? 'index.html' : decodedPath.slice(1);
-  const pages = new Set(['index.html', 'settings.html', 'agents.html', 'skills.html', 'help.html', 'login.html', 'app.css']);
-  if (!pages.has(relativePath) && !(relativePath.startsWith('src/') && extname(relativePath) === '.js')) return null;
-  const file = resolve(rootPath, relativePath);
-  return file === rootPath || file.startsWith(`${rootPath}${sep}`) ? file : null;
+  if (appRoutePaths.has(`/${relativePath}`)) return resolve(distPath, 'index.html');
+  if (relativePath === 'app.css') return resolve(rootPath, relativePath);
+  if (!relativePath.startsWith('assets/') || !extname(relativePath)) return null;
+  const file = resolve(distPath, relativePath);
+  return file.startsWith(`${distPath}${sep}`) ? file : null;
 }
 
+let vite = null;
+const openStreams = new Set();
 const server = createServer((request, response) => {
+  handleRequest(request, response).catch((error) => {
+    console.error('AgenVerse request failed:', error.message);
+    if (!response.headersSent) sendJson(response, 500, { error: 'The request could not be completed.' });
+    else response.destroy();
+  });
+});
+
+async function handleRequest(request, response) {
   const url = new URL(request.url || '/', `http://${host}`);
   const pathname = url.pathname;
   if (!localAuth.validHost(request) || (request.headers.origin && !localAuth.sameOrigin(request))) {
     sendJson(response, 403, { error: 'Invalid local host or origin.' });
+    return;
+  }
+  if (pathname === '/api/auth/config' && request.method === 'GET') {
+    sendJson(response, 200, { mode: authMode });
     return;
   }
   if (pathname === '/api/auth/login' && request.method === 'POST') {
@@ -260,23 +358,55 @@ const server = createServer((request, response) => {
       sendJson(response, 403, { error: 'A same-origin browser request is required.' });
       return;
     }
-    readJsonBody(request).then((body) => {
-      const session = localAuth.createSession(body?.code);
-      if (!session) {
-        sendJson(response, 401, { error: 'Incorrect access code.' });
-        return;
+    try {
+      const body = await readJsonBody(request);
+      if (firebaseAuth) {
+        const { session, profile } = await firebaseAuth.login(body?.email, body?.password);
+        const context = firebaseAuth.sessions.get(session);
+        try {
+          if (profile.officeAccess) await startRelay(context);
+        } catch (error) {
+          await firebaseAuth.logout({ headers: { cookie: `agenverse_session=${session}` } });
+          console.error('Remote office relay failed to start:', error.message);
+          throw new FirebaseOfficeError('Unable to start the remote office relay. Check the Firestore rules, office ID, and laptop log.');
+        }
+        response.setHeader('Set-Cookie', firebaseAuth.cookie(session));
+        sendJson(response, 200, { authenticated: true, profile });
+      } else {
+        const session = localAuth.createSession(body?.code);
+        if (!session) {
+          sendJson(response, 401, { error: 'Incorrect access code.' });
+          return;
+        }
+        response.setHeader('Set-Cookie', localAuth.cookie(session));
+        sendJson(response, 200, { authenticated: true });
       }
-      response.setHeader('Set-Cookie', localAuth.cookie(session));
-      sendJson(response, 200, { authenticated: true });
-    }).catch((error) => sendJson(response, error.status || 400, { error: error.message }));
+    } catch (error) {
+      sendAuthError(response, error);
+    }
+    return;
+  }
+  if (pathname === '/api/auth/register' && request.method === 'POST') {
+    if (!firebaseAuth || !localAuth.sameOrigin(request)) { sendJson(response, 403, { error: 'Registration is unavailable.' }); return; }
+    try {
+      const body = await readJsonBody(request);
+      await firebaseAuth.register(body?.email, body?.password);
+      sendJson(response, 201, { registered: true });
+    } catch (error) { sendAuthError(response, error); }
     return;
   }
   const hook = pathname === '/api/providers/hooks/claude' && request.method === 'POST';
-  const publicFile = request.method === 'GET' || request.method === 'HEAD'
-    ? pathname === '/login.html' || pathname === '/src/login.js' || pathname === '/app.css' || pathname === '/favicon.ico'
+  const publicFile = ['GET', 'HEAD'].includes(request.method)
+    ? pathname === '/login.html' || pathname === '/app.css' || pathname === '/favicon.ico'
+      || pathname.startsWith('/assets/')
+      || (devMode && (pathname.startsWith('/src/') || pathname.startsWith('/@') || pathname.startsWith('/node_modules/')))
     : false;
-  if (!hook && !publicFile && !localAuth.hasSession(request)) {
-    if (request.method === 'GET' && ['/', '/index.html', '/settings.html', '/agents.html', '/skills.html', '/help.html'].includes(pathname)) {
+  const context = firebaseAuth?.contextFor(request);
+  if (context && context === remoteContext && context.expires <= Date.now()) await stopRelay();
+  const profile = firebaseAuth && !hook && !publicFile ? await firebaseAuth.session(request) : null;
+  const authenticated = firebaseAuth ? Boolean(profile) : localAuth.hasSession(request);
+  if (!hook && !publicFile && !authenticated) {
+    if (request.method === 'GET' && appRoutePaths.has(pathname)) {
       response.writeHead(303, { Location: '/login.html', 'Cache-Control': 'no-store' }).end();
     } else sendJson(response, 401, { error: 'Sign in to the local AgenVerse session.' });
     return;
@@ -284,6 +414,63 @@ const server = createServer((request, response) => {
   if (!hook && !['GET', 'HEAD'].includes(request.method) && !localAuth.sameOrigin(request)) {
     sendJson(response, 403, { error: 'A same-origin browser request is required.' });
     return;
+  }
+  if (firebaseAuth && profile) {
+    if (pathname === '/api/auth/session' && request.method === 'GET') {
+      sendJson(response, 200, { profile });
+      return;
+    }
+    if (pathname === '/api/auth/logout' && request.method === 'POST') {
+      if (firebaseAuth.contextFor(request) === remoteContext) await stopRelay();
+      await firebaseAuth.logout(request);
+      for (const stream of openStreams) stream.end();
+      response.setHeader('Set-Cookie', 'agenverse_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');
+      sendJson(response, 200, { authenticated: false });
+      return;
+    }
+    if (pathname === '/api/auth/change-password' && request.method === 'POST') {
+      sendAuthError(response, new FirebaseOfficeError('Use Firebase password reset to change your password.'));
+      return;
+    }
+    if (profile.mustChange || (!profile.officeAccess && profile.role !== 'admin')) {
+      sendJson(response, 403, { error: profile.mustChange ? 'Change your temporary password first.' : 'This office has not been authorized for your account. Contact the administrator.' });
+      return;
+    }
+    if (pathname.startsWith('/api/admin/')) {
+      if (profile.role !== 'admin') {
+        sendJson(response, 403, { error: 'Administrator access is required.' });
+        return;
+      }
+      try {
+        if (pathname === '/api/admin/users' && request.method === 'GET') {
+          sendJson(response, 200, { users: await firebaseAuth.listUsers(request) });
+        } else if (pathname === '/api/admin/users' && request.method === 'POST') {
+          const body = await readJsonBody(request);
+          await firebaseAuth.updateUser(request, body?.email, true);
+          sendJson(response, 201, { approved: true });
+        } else if (pathname === '/api/admin/users/action' && request.method === 'POST') {
+          const body = await readJsonBody(request);
+          if (!['grant-office', 'revoke-office'].includes(body?.action)) throw new FirebaseOfficeError('Unsupported user action.');
+          await firebaseAuth.updateUser(request, body?.uid, body.action === 'grant-office');
+          for (const stream of openStreams) stream.end();
+          sendJson(response, 200, { updated: true });
+        } else {
+          sendJson(response, 404, { error: 'Unknown administrator action.' });
+        }
+      } catch (error) {
+        sendAuthError(response, error);
+      }
+      return;
+    }
+    if (pathname === '/admin.html' && profile.role !== 'admin') {
+      sendJson(response, 403, { error: 'Administrator access is required.' });
+      return;
+    }
+  }
+  if (pathname === '/events' || pathname === '/api/cabins/stream') {
+    openStreams.add(response);
+    const timer = firebaseAuth ? setTimeout(() => response.end(), 60_000) : null;
+    response.on('close', () => { openStreams.delete(response); clearTimeout(timer); });
   }
   if (request.method === 'GET' && ['/status.json', '/api/status.json'].includes(pathname)) {
     sendJson(response, 200, activityStore.getStatus());
@@ -329,6 +516,16 @@ const server = createServer((request, response) => {
     return;
   }
 
+  if (devMode && vite) {
+    if (appRoutePaths.has(pathname)) request.url = `/index.html${url.search}`;
+    vite.middlewares(request, response, (error) => {
+      if (!error) return;
+      console.error('Vite development middleware failed:', error.message);
+      if (!response.headersSent) sendJson(response, 500, { error: 'The development app could not be served.' });
+    });
+    return;
+  }
+
   const file = resolveRequest(pathname);
   if (!file) {
     response.writeHead(400).end('Invalid path');
@@ -358,11 +555,21 @@ const server = createServer((request, response) => {
     return;
   }
   createReadStream(file).pipe(response);
-});
+}
+
+if (devMode) {
+  const { createServer: createViteServer } = await import('vite');
+  vite = await createViteServer({
+    configFile: resolve(rootPath, 'vite.config.js'),
+    server: { middlewareMode: true, hmr: { server } },
+    appType: 'spa',
+  });
+}
 
 server.listen(port, host, () => {
   console.log(`AgenVerse Office running at http://${host}:${port}`);
-  console.log(`AgenVerse local access code (keep private): ${localAuth.loginCode}`);
+  if (authMode === 'local') console.log(`AgenVerse local access code (keep private): ${localAuth.loginCode}`);
+  else console.log('Firebase authentication is enabled for this local server.');
 });
 
 server.on('error', (error) => {
@@ -372,6 +579,9 @@ server.on('error', (error) => {
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.once(signal, () => {
-    void cabinEngine.shutdown().finally(() => process.exit(0));
+    void (async () => {
+      await stopRelay();
+      await Promise.all([cabinEngine.shutdown(), vite?.close()]);
+    })().finally(() => process.exit(0));
   });
 }
