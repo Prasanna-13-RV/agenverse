@@ -41,7 +41,7 @@ Other users register on the laptop sign-in page with an `@worldline.com` address
 
 **Trust boundary:** Approved users have Firestore permissions to operate the relay from a client. They can imitate a relay or alter its status and prompt processing from another device; the rules do not establish a trusted laptop identity. Use this only with trusted approved users. Strong device authentication requires a trusted backend or device pairing design.
 
-The relay publishes a minimal status snapshot when cabin or agent state changes, coalescing rapid updates to at most one update every two seconds. It also writes a heartbeat about every 20 seconds; the phone treats the laptop as offline when the last heartbeat is over 45 seconds old. The relay listens for queued prompts through a Firestore real-time listener.
+The relay publishes a minimal status snapshot when cabin or agent state changes, coalescing rapid updates to at most one update every two seconds. It also writes a heartbeat about every 20 seconds; the phone treats the laptop as offline when the last heartbeat is over 45 seconds old. The relay listens for queued prompts through a Firestore real-time listener. Temporary network drops (Wi-Fi or VPN changes) do not stop the relay; Firestore reconnects automatically and the phone shows the laptop as offline until the heartbeat resumes. If the relay does stop, using the signed-in desktop page restarts it without signing in again. Restarting `npm start` clears desktop sessions, so sign in on the laptop again afterwards.
 
 ### Phone web build
 

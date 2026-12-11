@@ -6,11 +6,26 @@ import {
 } from 'firebase/auth';
 import {
   collection, doc, getDocFromServer, getDocsFromServer, getFirestore, query, runTransaction,
-  serverTimestamp, setDoc, where,
+  serverTimestamp, setDoc, setLogLevel, where,
 } from 'firebase/firestore';
 import { FirebaseOfficeError, normalizeWorkEmail, validatePassword } from './firebase-auth.mjs';
 
 const SESSION_MS = 8 * 60 * 60_000;
+const PROFILE_CACHE_MS = 30_000;
+// Firestore retries dropped connections itself; its per-retry gRPC warnings are noise in the laptop log.
+setLogLevel('error');
+
+const TRANSIENT_CODES = new Set([
+  'auth/network-request-failed', 'auth/internal-error', 'auth/too-many-requests', 'auth/timeout',
+  'unavailable', 'deadline-exceeded', 'aborted', 'cancelled', 'resource-exhausted', 'internal', 'unknown',
+]);
+
+/** True when an error is a temporary connectivity problem rather than a definite loss of access. */
+export function isTransientFirebaseError(error) {
+  if (!error || error instanceof FirebaseOfficeError) return false;
+  if (TRANSIENT_CODES.has(error.code)) return true;
+  return /network|offline|ECONNRESET|ENETUNREACH|ETIMEDOUT|EAI_AGAIN|UNAVAILABLE/i.test(error.message || '');
+}
 
 function memberEmail(value) {
   const email = normalizeWorkEmail(value);
@@ -125,7 +140,7 @@ export class KeylessOfficeAuth {
     const context = this.context();
     try {
       await signInWithEmailAndPassword(context.auth, normalized, password);
-      const profile = await this.profile(context, true);
+      const profile = this.cacheProfile(context, await this.profile(context, true));
       const session = randomBytes(32).toString('base64url');
       context.expires = Date.now() + SESSION_MS;
       this.sessions.set(session, context);
@@ -146,7 +161,20 @@ export class KeylessOfficeAuth {
     const context = this.contextFor(request);
     if (!context) return null;
     if (context.expires <= Date.now()) { await this.logout(request); return null; }
-    return this.profile(context);
+    const cached = context.profileCache;
+    if (cached && Date.now() - cached.at < PROFILE_CACHE_MS) return cached.profile;
+    try {
+      return this.cacheProfile(context, await this.profile(context));
+    } catch (error) {
+      if (cached && isTransientFirebaseError(error)) return cached.profile;
+      throw error;
+    }
+  }
+
+  cacheProfile(context, profile) {
+    // Only approved profiles are cached so new approvals still appear immediately on the waiting screen.
+    context.profileCache = profile?.officeAccess ? { at: Date.now(), profile } : null;
+    return profile;
   }
 
   async logout(request) {
@@ -205,5 +233,8 @@ export class KeylessOfficeAuth {
     if (entry.data().uid !== entry.id) throw new FirebaseOfficeError('The registration request is invalid.');
     uid = entry.id;
     await setDoc(this.member(context.db, uid), { email: normalized, uid, approved: approved === true });
+    for (const session of this.sessions.values()) {
+      if (session.profileCache?.profile.uid === uid) session.profileCache = null;
+    }
   }
 }

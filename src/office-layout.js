@@ -19,6 +19,40 @@ export function assignLoungeSeats(agents, seats) {
   return assignments;
 }
 
+/** X of the open aisle between the workspace and the lounge, in cabin space. */
+export function walkwayX(layout) {
+  const workspaceRight = layout.workspaceX + (layout.mode === 'table' ? layout.seatRadius + 1 : 6.2);
+  const loungeLeft = layout.width / 2 - 7.25;
+  return (workspaceRight + loungeLeft) / 2;
+}
+
+/** Point just outside the cabin's open front where characters enter and leave. */
+export function cabinDoor(layout) {
+  return { x: walkwayX(layout), z: -layout.depth / 2 - 1.2 };
+}
+
+/**
+ * Waypoints (cabin space) from `current` to `to`, walking via the aisle so characters avoid desks.
+ * `from`/`to` are seats `{ x, z, approach: { x, z } }`; a null `to` means "leave through the door".
+ * Pass `from` only when the character is actually sitting there, so it first steps out of the seat.
+ */
+export function walkRoute(layout, current, from, to) {
+  const aisle = walkwayX(layout);
+  const target = to ? to.approach : cabinDoor(layout);
+  const points = [];
+  if (from) points.push(from.approach);
+  const startZ = (points.at(-1) ?? current).z;
+  points.push({ x: aisle, z: startZ }, { x: aisle, z: target.z }, target);
+  if (to) points.push({ x: to.x, z: to.z });
+  const route = [];
+  let last = current;
+  for (const point of points) {
+    if (Math.hypot(point.x - last.x, point.z - last.z) > 0.05) route.push({ x: point.x, z: point.z });
+    last = point;
+  }
+  return route;
+}
+
 const DESK_SLOTS = [];
 for (const [row, z] of [[0, -3.6], [1, -0.5]]) {
   [4.8, 1.6, -1.6, -4.8].forEach((x, column) => DESK_SLOTS.push({ x, z, row, column }));

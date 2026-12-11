@@ -9,7 +9,7 @@ import { getAppDataDirectory, SecretStore } from './server/secret-store.mjs';
 import { ActivityStore } from './server/activity-store.mjs';
 import { LocalAuth } from './server/local-auth.mjs';
 import { FirebaseOfficeError } from './server/firebase-auth.mjs';
-import { KeylessOfficeAuth } from './server/keyless-auth.mjs';
+import { isTransientFirebaseError, KeylessOfficeAuth } from './server/keyless-auth.mjs';
 import { FirebaseClientDb } from './server/firebase-client-db.mjs';
 import { CabinStore } from './server/cabin-store.mjs';
 import { CabinEngine } from './server/cabin-engine.mjs';
@@ -66,6 +66,7 @@ let remoteOffice = null;
 let remoteContext = null;
 let relayStarting = null;
 let relayTimer = null;
+let relayRetryAt = 0;
 async function stopRelay() {
   clearInterval(relayTimer);
   const office = remoteOffice;
@@ -92,13 +93,27 @@ async function startRelay(context) {
     await office.start();
     remoteOffice = office;
     remoteContext = context;
+    let offline = false;
     relayTimer = setInterval(() => {
       void (async () => {
         if (context.expires <= Date.now() || !(await firebaseAuth.profile(context))?.officeAccess) {
           console.error('Remote office relay stopped because its signed-in user no longer has access.');
+          context.profileCache = null;
           await stopRelay();
+          return;
         }
-      })().catch((error) => { console.error('Unable to verify relay authorization:', error.message); void stopRelay(); });
+        if (offline) console.log('Remote office relay is back online.');
+        offline = false;
+      })().catch((error) => {
+        if (isTransientFirebaseError(error)) {
+          // Keep the relay alive; Firestore reconnects on its own when the network returns.
+          if (!offline) console.warn('Remote office relay lost its network connection; it will reconnect automatically.');
+          offline = true;
+          return;
+        }
+        console.error('Unable to verify relay authorization:', error.message);
+        void stopRelay();
+      });
     }, 60_000);
     console.log('Remote office relay connected using the signed-in Firebase account.');
   })();
@@ -405,6 +420,11 @@ async function handleRequest(request, response) {
   if (context && context === remoteContext && context.expires <= Date.now()) await stopRelay();
   const profile = firebaseAuth && !hook && !publicFile ? await firebaseAuth.session(request) : null;
   const authenticated = firebaseAuth ? Boolean(profile) : localAuth.hasSession(request);
+  if (profile?.officeAccess && context && !remoteOffice && !relayStarting && Date.now() >= relayRetryAt) {
+    // Bring the phone relay back after a listener failure without requiring a fresh desktop sign-in.
+    relayRetryAt = Date.now() + 30_000;
+    void startRelay(context).catch((error) => console.error('Remote office relay failed to restart:', error.message));
+  }
   if (!hook && !publicFile && !authenticated) {
     if (request.method === 'GET' && appRoutePaths.has(pathname)) {
       response.writeHead(303, { Location: '/login.html', 'Cache-Control': 'no-store' }).end();

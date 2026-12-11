@@ -1,6 +1,29 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { assignLoungeSeats, createOfficeLayout, layoutPlots, visibleLabelIds, MAX_AGENT_DESKS } from '../src/office-layout.js';
+import { assignLoungeSeats, cabinDoor, createOfficeLayout, layoutPlots, visibleLabelIds, walkRoute, walkwayX, MAX_AGENT_DESKS } from '../src/office-layout.js';
+
+test('walking routes go through the open aisle from the door and between seats', () => {
+  const layout = createOfficeLayout(3, true);
+  const aisle = walkwayX(layout);
+  assert.ok(aisle > layout.workspaceX + 6.2 && aisle < layout.width / 2 - 7.25);
+  const door = cabinDoor(layout);
+  assert.ok(door.z < -layout.depth / 2);
+
+  const desk = { x: -2.4, z: -2.6, approach: { x: -2.4, z: -1.5 } };
+  const sofa = { x: 5.85, z: 3.2, approach: { x: 5.85, z: 2.1 } };
+  const arrival = walkRoute(layout, door, null, desk);
+  assert.deepEqual(arrival.at(-1), { x: desk.x, z: desk.z });
+  assert.deepEqual(arrival.at(-2), desk.approach);
+  assert.ok(arrival.every((point, i) => i >= arrival.length - 2 || point.x === aisle));
+
+  const toLounge = walkRoute(layout, desk, desk, sofa);
+  assert.deepEqual(toLounge[0], desk.approach);
+  assert.deepEqual(toLounge.slice(1, 3), [{ x: aisle, z: desk.approach.z }, { x: aisle, z: sofa.approach.z }]);
+  assert.deepEqual(toLounge.at(-1), { x: sofa.x, z: sofa.z });
+
+  const exit = walkRoute(layout, sofa, sofa, null);
+  assert.deepEqual(exit.at(-1), door);
+});
 
 test('small teams retain the existing fixed desk layout', () => {
   const layout = createOfficeLayout(MAX_AGENT_DESKS + 1);

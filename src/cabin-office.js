@@ -4,7 +4,7 @@ import {
 } from './furniture.js';
 import { createCharacterKit, createSeatedCharacter } from './character.js';
 import { createCabinCamera, CABIN_VIEW_DIRECTION } from './camera.js';
-import { assignLoungeSeats, createOfficeLayout, layoutPlots, visibleLabelIds, MAX_AGENT_DESKS, CABIN_WIDTH, CABIN_DEPTH, PLOT_COUNT } from './office-layout.js';
+import { assignLoungeSeats, cabinDoor, createOfficeLayout, layoutPlots, visibleLabelIds, walkRoute, MAX_AGENT_DESKS, CABIN_WIDTH, CABIN_DEPTH, PLOT_COUNT } from './office-layout.js';
 
 export { CABIN_WIDTH, CABIN_DEPTH };
 const PITCH_X = 19.5;
@@ -387,6 +387,8 @@ function rebuildStatic(office, cabin, teamSize = cabin.layout.teamSize, hasChief
       cabin.group.attach(entry.character.root);
       entry.layoutSlot = entry.slot;
       entry.slot = null;
+      entry.home = null;
+      entry.homeKey = null;
     }
     for (const entry of cabin.leaving) {
       entry.character.root.parent?.remove(entry.character.root);
@@ -838,13 +840,38 @@ export async function createCabinOffice({ scene, renderer, camera, controls, con
 
   /* ----------------------------- agents ----------------------------- */
 
+  function deskSeat(slot, isChief) {
+    const yaw = slot.anchor.rotation.y;
+    const at = (side, depth) => ({
+      x: slot.anchor.position.x + side * Math.cos(yaw) + depth * Math.sin(yaw),
+      z: slot.anchor.position.z - side * Math.sin(yaw) + depth * Math.cos(yaw),
+    });
+    // The chief's chair backs onto the bookshelf wall, so step out beside the wide desk instead.
+    const approach = isChief ? at(2.6, slot.info.chairZ) : at(0, slot.info.chairZ + 0.8);
+    return { ...at(0, slot.info.chairZ), yaw, approach };
+  }
+
+  function loungeSeat(layout, seat) {
+    const index = layout.loungeSeats.indexOf(seat);
+    // Sofa seats are entered from the front; the armchairs from the aisle side.
+    const approach = index < 3 ? { x: seat.x, z: seat.z - 1.1 } : { x: seat.x - 1.6, z: seat.z };
+    return { x: seat.x, z: seat.z, yaw: seat.yaw, approach };
+  }
+
+  function sendAway(cabin, entry) {
+    const { position } = entry.character.root;
+    const from = entry.character.isWalking ? null : entry.home;
+    const exiting = cabin.leaving.filter((other) => other.character.isWalking).length;
+    entry.character.leave(cabin.settled ? walkRoute(cabin.layout, position, from, null) : null, exiting * 0.3);
+    cabin.leaving.push(entry);
+  }
+
   function applyAgents(cabin, list) {
     cabin.desired = list;
     const wanted = new Map(list.map((agent) => [agent.id, agent]));
     for (const [id, entry] of [...cabin.agents]) {
       if (wanted.has(id)) continue;
-      entry.character.leave();
-      cabin.leaving.push(entry);
+      sendAway(cabin, entry);
       cabin.agents.delete(id);
       const oldSlot = entry.slot === 'chief' ? cabin.chiefSlot : cabin.slots[entry.slot];
       if (oldSlot) oldSlot.agentId = null;
@@ -898,11 +925,11 @@ export async function createCabinOffice({ scene, renderer, camera, controls, con
     for (const [id, entry] of [...cabin.agents]) {
       const slot = assignments.get(id);
       if (slot === undefined) {
-        entry.character.leave();
-        cabin.leaving.push(entry);
+        sendAway(cabin, entry);
         cabin.agents.delete(id);
       }
     }
+    let arrivals = 0;
     for (const agent of list) {
       const slotKey = assignments.get(agent.id);
       if (slotKey === undefined) continue;
@@ -912,8 +939,7 @@ export async function createCabinOffice({ scene, renderer, camera, controls, con
       if (!entry) {
         if (slot.agentId && cabin.agents.get(slot.agentId)) {
           const displaced = cabin.agents.get(slot.agentId);
-          displaced.character.leave();
-          cabin.leaving.push(displaced);
+          sendAway(cabin, displaced);
           cabin.agents.delete(slot.agentId);
         }
         const character = createSeatedCharacter(kit, {
@@ -924,14 +950,16 @@ export async function createCabinOffice({ scene, renderer, camera, controls, con
           accent: cabin.accent.getHex(),
           reachZ: slot.info.chairZ - slot.info.keyboardZ,
         });
-        character.root.position.set(0, 0, slot.info.chairZ);
-        slot.anchor.add(character.root);
-        entry = { character, slot: slotKey, data: agent, activity: null };
+        cabin.group.add(character.root);
+        if (cabin.settled) {
+          // New arrivals walk in through the open front, one after another, instead of appearing in their chair.
+          const door = cabinDoor(cabin.layout);
+          character.place(door.x, door.z, 0, true, arrivals * 0.3);
+          arrivals += 1;
+        }
+        entry = { character, slot: slotKey, data: agent, activity: null, home: null, homeKey: null };
         cabin.agents.set(agent.id, entry);
       } else if (entry.slot !== slotKey) {
-        slot.anchor.add(entry.character.root);
-        entry.character.root.position.set(0, 0, slot.info.chairZ);
-        entry.character.root.rotation.set(0, 0, 0);
         const oldSlot = entry.slot === 'chief' ? cabin.chiefSlot : cabin.slots[entry.slot];
         if (oldSlot) oldSlot.agentId = null;
         entry.slot = slotKey;
@@ -951,17 +979,22 @@ export async function createCabinOffice({ scene, renderer, camera, controls, con
     for (const entry of cabin.agents.values()) {
       const seat = lounge.get(entry.data.id);
       const slot = entry.slot === 'chief' ? cabin.chiefSlot : cabin.slots[entry.slot];
-      if (seat) {
-        cabin.group.add(entry.character.root);
-        entry.character.root.position.set(seat.x, 0, seat.z);
-        entry.character.root.rotation.set(0, seat.yaw, 0);
-      } else {
-        slot.anchor.add(entry.character.root);
-        entry.character.root.position.set(0, 0, slot.info.chairZ);
-        entry.character.root.rotation.set(0, 0, 0);
+      const home = seat ? loungeSeat(cabin.layout, seat) : deskSeat(slot, entry.slot === 'chief');
+      const homeKey = seat ? `lounge:${cabin.layout.loungeSeats.indexOf(seat)}` : `desk:${entry.slot}`;
+      if (entry.homeKey !== homeKey) {
+        const { character } = entry;
+        if (cabin.settled) {
+          const from = character.isWalking ? null : entry.home;
+          character.walk(walkRoute(cabin.layout, character.root.position, from, home), home.yaw);
+        } else {
+          character.place(home.x, home.z, home.yaw);
+        }
+        entry.home = home;
+        entry.homeKey = homeKey;
       }
       entry.character.setRelaxation(seat ? (cabin.layout.loungeSeats.indexOf(seat) < 3 ? 'sofa' : 'game') : null);
     }
+    cabin.settled = true;
     updateScreens(office, cabin);
     drawSign(cabin);
   }

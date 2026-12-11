@@ -305,6 +305,10 @@ const HAIR = [0x2f2623, 0x6a4934, 0x1f2224, 0x9a6b3f, 0xc29a5d, 0x5a3f3a, 0xb851
 const SHIRTS = [0x4f7f93, 0x8c6a86, 0x5e8a62, 0xb27a4c, 0x4d5f86, 0xc0674f, 0x6b9a8f, 0x8b7fb8, 0xd0a54a, 0x5c6f78];
 const PANTS = [0x3a424d, 0x4b4036, 0x2e3a46, 0x56575c];
 const HIP_Y = 0.98;
+// Standing hip height in body units; walking lifts the body by STAND_HIP - HIP_Y.
+const STAND_HIP = 1.45;
+const WALK_SPEED = 8.5;
+const STAND_SECONDS = 0.14;
 const SHOULDER = new THREE.Vector3(0.47, 0.8, 0);
 const ARM_LENGTH = 0.64;
 const UP = new THREE.Vector3(0, 1, 0);
@@ -507,6 +511,11 @@ function easeOutBack(t) {
   return 1 + c3 * (t - 1) ** 3 + c1 * (t - 1) ** 2;
 }
 
+function lerpAngle(from, to, t) {
+  const delta = Math.atan2(Math.sin(to - from), Math.cos(to - from));
+  return from + delta * t;
+}
+
 export function createSeatedCharacter(kit, { id, name, role, isChief = false, accent = 0xc69b58, reachZ = 1.05, keyboardY = DESK_TOP + 0.08 }) {
   const look = characterLook(id, isChief);
   const root = new THREE.Group();
@@ -516,7 +525,30 @@ export function createSeatedCharacter(kit, { id, name, role, isChief = false, ac
   body.scale.setScalar(look.height);
   root.add(body);
 
-  body.add(buildLower(look));
+  const seatedLower = buildLower(look);
+  body.add(seatedLower);
+  // Standing legs swing from the hips while walking; the seated lower body is shown otherwise.
+  const walkLegs = new THREE.Group();
+  walkLegs.visible = false;
+  const pantsMaterial = kit.material(look.pants);
+  const shoeMaterial = kit.material(0xf2eee6);
+  const legPivots = [-1, 1].map((side) => {
+    const pivot = new THREE.Group();
+    pivot.position.set(side * 0.21, HIP_Y, 0);
+    const leg = new THREE.Mesh(kit.geometries.limb, pantsMaterial);
+    leg.scale.set(0.16, STAND_HIP - 0.1, 0.16);
+    leg.position.y = -(STAND_HIP - 0.1) / 2;
+    const shoe = new THREE.Mesh(kit.geometries.hand, shoeMaterial);
+    shoe.scale.set(0.15, 0.09, 0.26);
+    shoe.position.set(0, -STAND_HIP + 0.08, -0.1);
+    pivot.add(leg, shoe);
+    walkLegs.add(pivot);
+    return pivot;
+  });
+  walkLegs.add(new THREE.Mesh(kit.geometries.hand, pantsMaterial));
+  walkLegs.children.at(-1).scale.set(0.42, 0.18, 0.3);
+  walkLegs.children.at(-1).position.set(0, HIP_Y, 0.02);
+  body.add(walkLegs);
   const upper = new THREE.Group();
   upper.position.set(0, HIP_Y, 0);
   body.add(upper);
@@ -656,8 +688,9 @@ export function createSeatedCharacter(kit, { id, name, role, isChief = false, ac
     left: kbLeft.clone(), right: mouse.clone(), typing: 0,
   };
   const target = { lean: 0, pitch: 0.1, yaw: 0, roll: 0, bob: 0, left: kbLeft.clone(), right: mouse.clone(), typing: 0 };
-  const lifecycle = { age: 0, leaving: false, gone: false, leaveAge: 0 };
+  const lifecycle = { age: 0, leaving: false, gone: false, leaveAge: 0, exitAfterWalk: false };
   const status = { state: 'idle', relaxation: null, celebrate: 0, checkFor: 0, activity: null };
+  const motion = { route: [], yaw: 0, stand: 0, phase: 0, wait: 0, hidden: false };
   const scratch = {
     a: new THREE.Vector3(), b: new THREE.Vector3(), c: new THREE.Vector3(), dir: new THREE.Vector3(), pole: new THREE.Vector3(), q: new THREE.Quaternion(),
   };
@@ -668,7 +701,7 @@ export function createSeatedCharacter(kit, { id, name, role, isChief = false, ac
     const cos = Math.cos(pose.lean);
     const sin = Math.sin(pose.lean);
     // Root-space target -> body space (undo height scale) -> upper-torso space (undo lean about the hip).
-    const relY = rootTarget.y / look.height - HIP_Y - pose.bob;
+    const relY = (rootTarget.y - body.position.y) / look.height - HIP_Y - pose.bob;
     const relZ = rootTarget.z / look.height;
     a.set(rootTarget.x / look.height, relY * cos + relZ * sin, -relY * sin + relZ * cos);
     dir.subVectors(a, arm.shoulder);
@@ -702,6 +735,17 @@ export function createSeatedCharacter(kit, { id, name, role, isChief = false, ac
     target.typing = 0;
     target.left.copy(kbLeft);
     target.right.copy(mouse);
+    if (motion.route.length || motion.stand > 0.02) {
+      // Arms hang and swing opposite to the legs; targets include the standing lift.
+      const lift = (STAND_HIP - HIP_Y) * look.height * motion.stand;
+      const swing = Math.sin(motion.phase) * 0.32 * look.height;
+      const handY = 0.66 * look.height + lift;
+      target.lean = 0.04; target.pitch = 0.02; target.yaw = 0; target.roll = 0;
+      target.bob = Math.abs(Math.sin(motion.phase)) * 0.035;
+      target.left.set(-0.56 * look.height, handY, swing);
+      target.right.set(0.56 * look.height, handY, -swing);
+      return;
+    }
     if (status.celebrate > 0) {
       target.lean = 0.03; target.pitch = -0.12; target.yaw = Math.sin(time * 5) * 0.2; target.roll = Math.sin(time * 6) * 0.08;
       target.bob = Math.abs(Math.sin(time * 7)) * 0.06;
@@ -785,12 +829,35 @@ export function createSeatedCharacter(kit, { id, name, role, isChief = false, ac
       status.activity = clean;
       drawBubble(clean.length > 60 ? `${clean.slice(0, 59)}…` : clean);
     },
-    leave() {
-      if (!lifecycle.leaving) {
-        lifecycle.leaving = true;
-        lifecycle.leaveAge = 0;
+    leave(route, wait = 0) {
+      if (lifecycle.leaving || lifecycle.exitAfterWalk) return;
+      if (route?.length) {
+        motion.route = route.map((point) => ({ ...point }));
+        motion.wait = Math.max(motion.wait, wait);
+        lifecycle.exitAfterWalk = true;
+        return;
       }
+      lifecycle.leaving = true;
+      lifecycle.leaveAge = 0;
     },
+    /** Walk along cabin-space waypoints, then turn to `yaw` and sit. */
+    walk(route, yaw) {
+      motion.route = route.map((point) => ({ ...point }));
+      motion.yaw = yaw;
+      if (lifecycle.age < 0.55) lifecycle.age = 0.55;
+    },
+    /** Place instantly (initial load) without walking. */
+    place(x, z, yaw, standing = false, wait = 0) {
+      motion.route = [];
+      motion.yaw = yaw;
+      motion.stand = standing ? 1 : 0;
+      motion.wait = wait;
+      motion.hidden = wait > 0;
+      root.visible = !motion.hidden;
+      root.position.set(x, 0, z);
+      root.rotation.set(0, yaw, 0);
+    },
+    get isWalking() { return motion.route.length > 0; },
     getHeadWorld(out) {
       return root.localToWorld(out.set(0, 2.45 * look.height, 0));
     },
@@ -812,6 +879,50 @@ export function createSeatedCharacter(kit, { id, name, role, isChief = false, ac
       }
       root.scale.setScalar(Math.max(scale, 0.001));
 
+      const route = motion.route;
+      if (motion.wait > 0) {
+        motion.wait -= delta;
+        if (motion.hidden && motion.wait <= 0) {
+          motion.hidden = false;
+          root.visible = true;
+        }
+      }
+      const standTarget = route.length || lifecycle.exitAfterWalk ? 1 : 0;
+      motion.stand = standTarget > motion.stand
+        ? Math.min(1, motion.stand + delta / STAND_SECONDS)
+        : Math.max(0, motion.stand - delta / STAND_SECONDS);
+      const turn = 1 - Math.exp(-delta * 18);
+      if (route.length && motion.stand >= 1 && motion.wait <= 0) {
+        let budget = WALK_SPEED * delta;
+        while (budget > 0 && route.length) {
+          const next = route[0];
+          const dx = next.x - root.position.x;
+          const dz = next.z - root.position.z;
+          const distance = Math.hypot(dx, dz);
+          if (distance > 1e-4) root.rotation.y = lerpAngle(root.rotation.y, Math.atan2(-dx, -dz), turn);
+          const step = Math.min(distance, budget);
+          if (distance > 1e-4) {
+            root.position.x += (dx / distance) * step;
+            root.position.z += (dz / distance) * step;
+          }
+          motion.phase += step * 2.2;
+          budget -= step;
+          if (step >= distance) route.shift();
+        }
+        if (!route.length && lifecycle.exitAfterWalk) {
+          lifecycle.leaving = true;
+          lifecycle.leaveAge = 0;
+        }
+      } else if (!route.length && !lifecycle.exitAfterWalk) {
+        root.rotation.y = lerpAngle(root.rotation.y, motion.yaw, turn);
+      }
+      body.position.y = (STAND_HIP - HIP_Y) * look.height * motion.stand;
+      const walking = motion.stand > 0.5;
+      walkLegs.visible = walking;
+      seatedLower.visible = !walking;
+      const stride = route.length ? Math.sin(motion.phase) * 0.62 : 0;
+      legPivots[0].rotation.x = stride;
+      legPivots[1].rotation.x = -stride;
       if (status.celebrate > 0) status.celebrate -= delta;
       if (status.checkFor > 0) status.checkFor -= delta;
       chooseTargets(time);
