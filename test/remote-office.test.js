@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { RemoteOffice, remoteSnapshot } from '../server/remote-office.mjs';
+import { EventEmitter } from 'node:events';
+import { RemoteOffice, remotePending, remoteSnapshot } from '../server/remote-office.mjs';
+import { CameraBridge } from '../server/camera-bridge.mjs';
 
-function fixture() {
+function fixture(options = {}) {
   const documents = new Map();
   function reference(path) {
     return {
@@ -19,7 +21,7 @@ function fixture() {
   function update(path, value) {
     const data = documents.get(path) || {};
     for (const [key, item] of Object.entries(value)) {
-      if (key === 'prompt' && typeof item !== 'string') delete data[key];
+      if ((key === 'prompt' || key === 'text') && typeof item !== 'string') delete data[key];
       else data[key] = item;
     }
     documents.set(path, data);
@@ -35,7 +37,7 @@ function fixture() {
   };
   const calls = [];
   const engine = { startMission: async (...args) => { calls.push(args); }, snapshot: () => ({ cabins: [] }) };
-  const office = new RemoteOffice({ db, engine, officeId: 'test', authorize: async (uid) => uid === 'approved' });
+  const office = new RemoteOffice({ db, engine, officeId: 'test', authorize: async (uid) => uid === 'approved', ...options });
   const request = office.prompts.doc('request');
   documents.set(office.state.path, { instanceId: office.instanceId, updatedAt: { toMillis: () => Date.now() } });
   return { office, request, documents, calls };
@@ -130,6 +132,7 @@ test('changes during relay startup are published after the initial snapshot', as
     return () => { subscribed = false; };
   };
   office.prompts.where = () => ({ onSnapshot: () => () => {} });
+  office.commands.where = () => ({ onSnapshot: () => () => {} });
   let state = 'idle';
   const published = [];
   let release;
@@ -206,4 +209,191 @@ test('share URL configuration errors are actionable client errors', () => {
     error.status === 400 && /AGENVERSE_REMOTE_PUBLIC_URL/.test(error.message));
   assert.throws(() => office.createShare('http://example.test'), (error) =>
     error.status === 400 && /HTTPS/.test(error.message));
+});
+
+const soon = () => ({ toMillis: () => Date.now() + 10_000 });
+const now = () => ({ toMillis: () => Date.now() });
+
+test('phone commands lock the laptop and answer approvals and questions', async () => {
+  let locks = 0;
+  const { office, documents } = fixture({ lock: async () => { locks += 1; } });
+  const decisions = [];
+  office.engine.decideApproval = (id, decision) => decisions.push(['decide', id, decision]);
+  office.engine.answerQuestion = (id, body) => decisions.push(['answer', id, body.answer]);
+  const commands = [
+    ['lock', { action: 'lock', targetId: '' }],
+    ['ok', { action: 'approve', targetId: 'approval-1' }],
+    ['answer', { action: 'answer', targetId: 'question-1', text: 'Use option B' }],
+  ];
+  for (const [id, body] of commands) {
+    const ref = office.commands.doc(id);
+    documents.set(ref.path, { status: 'queued', uid: 'approved', email: 'a@worldline.com', instanceId: office.instanceId, expiresAt: soon(), ...body });
+    await office.processCommand(ref);
+    assert.equal(documents.get(ref.path).status, 'done');
+    assert.equal('text' in documents.get(ref.path), false);
+  }
+  assert.equal(locks, 1);
+  assert.deepEqual(decisions, [['decide', 'approval-1', 'approve'], ['answer', 'question-1', 'Use option B']]);
+});
+
+test('invalid, unauthorized or failing phone commands are rejected', async () => {
+  let locks = 0;
+  const { office, documents } = fixture({ lock: async () => { locks += 1; } });
+  office.engine.decideApproval = () => { throw new Error('That approval is no longer pending.'); };
+  const cases = [
+    { action: 'lock', uid: 'revoked' },
+    { action: 'lock', expiresAt: { toMillis: () => Date.now() - 1 } },
+    { action: 'lock', instanceId: 'old-instance' },
+    { action: 'shutdown' },
+    { action: 'answer', targetId: 'question-1', text: '   ' },
+    { action: 'approve', targetId: 'stale' },
+  ];
+  for (const [index, body] of cases.entries()) {
+    const ref = office.commands.doc(`c${index}`);
+    documents.set(ref.path, { status: 'queued', uid: 'approved', email: 'a@worldline.com', instanceId: office.instanceId, targetId: '', expiresAt: soon(), ...body });
+    await office.processCommand(ref);
+    assert.equal(documents.get(ref.path).status, 'rejected', JSON.stringify(body));
+  }
+  assert.equal(locks, 0);
+  assert.match(documents.get(office.commands.doc('c5').path).error, /no longer pending/);
+});
+
+test('lock is refused when the laptop has it turned off', async () => {
+  const { office, documents } = fixture();
+  const ref = office.commands.doc('lock');
+  documents.set(ref.path, { status: 'queued', uid: 'approved', email: 'a@worldline.com', instanceId: office.instanceId, action: 'lock', targetId: '', expiresAt: soon() });
+  await office.processCommand(ref);
+  assert.equal(documents.get(ref.path).status, 'rejected');
+  assert.equal(office.features().lock, false);
+});
+
+test('only the owner can link or unlink Telegram from the phone', async () => {
+  const links = [];
+  const telegram = { username: 'agen_bot', state: () => 'ready', allowLink: (hash) => links.push(hash), unlink: async () => links.push('unlink') };
+  const { office, documents } = fixture({ telegram, isOwner: async (uid) => uid === 'owner' });
+  assert.deepEqual([office.features().telegram, office.features().telegramBot], ['ready', 'agen_bot']);
+  const hash = 'a'.repeat(64);
+  const run = async (id, body) => {
+    const ref = office.commands.doc(id);
+    documents.set(ref.path, { status: 'queued', uid: 'approved', email: 'a@worldline.com', instanceId: office.instanceId, targetId: hash, expiresAt: soon(), ...body });
+    await office.processCommand(ref);
+    return documents.get(ref.path);
+  };
+  assert.equal((await run('editor', { action: 'telegram-link' })).status, 'rejected');
+  assert.deepEqual(links, []);
+  authorizeOwner(office);
+  assert.equal((await run('link', { action: 'telegram-link', uid: 'owner' })).status, 'done');
+  assert.equal((await run('unlink', { action: 'telegram-unlink', uid: 'owner', targetId: 'telegram' })).status, 'done');
+  assert.deepEqual(links, [hash, 'unlink']);
+  const { office: noBot, documents: noBotDocs } = fixture({ isOwner: async () => true });
+  const ref = noBot.commands.doc('x');
+  noBotDocs.set(ref.path, { status: 'queued', uid: 'approved', email: 'a@worldline.com', instanceId: noBot.instanceId, action: 'telegram-link', targetId: hash, expiresAt: soon() });
+  await noBot.processCommand(ref);
+  assert.match(noBotDocs.get(ref.path).error, /AGENVERSE_TELEGRAM_BOT_TOKEN/);
+});
+
+function authorizeOwner(office) {
+  const authorize = office.authorize;
+  office.authorize = async (uid, ...rest) => uid === 'owner' || authorize(uid, ...rest);
+}
+
+test('pending items sent to the phone are limited and trimmed', () => {
+  const pending = remotePending({
+    approvals: Array.from({ length: 15 }, (_, i) => ({ id: `a${i}`, cabinId: 'one', role: 'Coder', kind: 'shell', risk: 'high', title: 'x'.repeat(500), detail: 'y'.repeat(5000), path: 'C:/private' })),
+    questions: Array.from({ length: 15 }, (_, i) => ({ id: `q${i}`, cabinId: 'one', role: 'Chief', question: 'q'.repeat(2000), choices: Array(20).fill('c'.repeat(300)) })),
+  });
+  assert.equal(pending.length, 20);
+  assert.equal(pending[0].title.length, 200);
+  assert.equal(pending[0].detail.length, 600);
+  assert.equal('path' in pending[0], false);
+  assert.equal(pending[15].choices.length, 8);
+  assert.equal(pending[15].choices[0].length, 120);
+});
+
+function cameraFixture(isOwner) {
+  const calls = [];
+  const camera = {
+    enabled: true, connected: true,
+    startLive: async (body) => { calls.push(['live', body.sessionId]); return 'answer-sdp'; },
+    photo: async () => { calls.push(['photo']); return 'data:image/jpeg;base64,AAAA'; },
+    endLive: (id) => calls.push(['end', id]),
+  };
+  const result = fixture({ camera, isOwner: async (uid) => isOwner && uid === 'owner' });
+  return { ...result, calls };
+}
+
+test('only the owner gets a live camera answer or a photo', async () => {
+  const { office, documents, calls } = cameraFixture(true);
+  const live = { uid: 'owner', email: 'o@worldline.com', instanceId: office.instanceId, sessionId: 's1', offer: 'offer-sdp', status: 'requested', updatedAt: now() };
+  documents.set(office.cameraLive.path, live);
+  await office.handleLive(live);
+  await office.handleLive(live);
+  assert.equal(documents.get(office.cameraLive.path).status, 'answered');
+  assert.equal(documents.get(office.cameraLive.path).answer, 'answer-sdp');
+  const photo = { uid: 'owner', email: 'o@worldline.com', instanceId: office.instanceId, requestId: 'p1', status: 'requested', updatedAt: now() };
+  documents.set(office.cameraPhoto.path, photo);
+  await office.handlePhoto(photo);
+  assert.equal(documents.get(office.cameraPhoto.path).status, 'ready');
+  assert.deepEqual(calls, [['live', 's1'], ['photo']]);
+});
+
+test('camera requests from non-owners, stale requests or old laptops are refused', async () => {
+  const { office, documents, calls } = cameraFixture(false);
+  const live = { uid: 'owner', email: 'o@worldline.com', instanceId: office.instanceId, sessionId: 's1', offer: 'offer-sdp', status: 'requested', updatedAt: now() };
+  documents.set(office.cameraLive.path, live);
+  await office.handleLive(live);
+  assert.equal(documents.get(office.cameraLive.path).status, 'failed');
+  assert.match(documents.get(office.cameraLive.path).error, /owner/);
+  for (const stale of [{ updatedAt: { toMillis: () => Date.now() - 120_000 } }, { instanceId: 'old' }]) {
+    const photo = { uid: 'owner', email: 'o@worldline.com', instanceId: office.instanceId, requestId: `p${Math.random()}`, status: 'requested', updatedAt: now(), ...stale };
+    documents.set(office.cameraPhoto.path, photo);
+    await office.handlePhoto(photo);
+    assert.equal(documents.get(office.cameraPhoto.path).status, 'requested');
+  }
+  assert.equal(calls.filter(([kind]) => kind !== 'end').length, 0);
+});
+
+function page() {
+  const response = new EventEmitter();
+  response.messages = [];
+  response.writeHead = () => {};
+  response.write = (line) => { if (line.startsWith('data: ')) response.messages.push(JSON.parse(line.slice(6))); };
+  return response;
+}
+
+test('camera bridge needs an open laptop page and sends requests to the newest one', async () => {
+  await assert.rejects(new CameraBridge({ enabled: false }).photo({ viewer: 'o' }), /turned off/);
+  const bridge = new CameraBridge({ enabled: true });
+  await assert.rejects(bridge.photo({ viewer: 'o' }), /Open AgenVerse/);
+  const older = page();
+  const newer = page();
+  bridge.attach(older);
+  bridge.attach(newer);
+  const pending = bridge.photo({ viewer: 'o' });
+  const request = newer.messages.find((message) => message.type === 'photo');
+  assert.ok(request);
+  assert.equal(older.messages.some((message) => message.type === 'photo'), false);
+  bridge.reply(request.id, { image: 'data:image/jpeg;base64,AAAA' });
+  assert.equal(await pending, 'data:image/jpeg;base64,AAAA');
+  const failing = bridge.photo({ viewer: 'o' });
+  bridge.reply(newer.messages.at(-1).id, { error: 'Camera permission denied' });
+  await assert.rejects(failing, /permission denied/);
+  older.emit('close');
+  newer.emit('close');
+  assert.equal(bridge.connected, false);
+  bridge.close();
+});
+
+test('closing the last laptop page ends live video', async () => {
+  const bridge = new CameraBridge({ enabled: true });
+  const ended = [];
+  bridge.onLiveEnd = (id) => ended.push(id);
+  const tab = page();
+  bridge.attach(tab);
+  const live = bridge.startLive({ sessionId: 's1', offer: 'o', viewer: 'v' });
+  bridge.reply(tab.messages.find((message) => message.type === 'live').id, { answer: 'a' });
+  assert.equal(await live, 'a');
+  tab.emit('close');
+  assert.deepEqual(ended, ['s1']);
+  assert.equal(bridge.live, null);
 });

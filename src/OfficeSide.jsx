@@ -3,6 +3,7 @@ import { api, formatTokens, MISSION_LABEL, shortModel, STATE_LABEL, timeAgo } fr
 import { useOfficeImages } from './office-images.js';
 import { ImageInput } from './OfficeCabins.jsx';
 import { clientLabel } from './office-sessions.js';
+import { Chat } from './OfficeChat.jsx';
 
 function Question({ item, cabin, focusAgent, toast }) {
   const [answer, setAnswer] = useState('');
@@ -172,6 +173,7 @@ export function SideContent({ tab, state, selectedAgent, selectedCabin, focusAge
     <div hidden={tab !== 'inbox'}><Inbox state={state} focusAgent={focusAgent} toast={toast} /></div>
     {tab === 'live' && <Live state={state} selectedAgent={selectedAgent} focusAgent={focusAgent} />}
     <div hidden={tab !== 'agent'}><Agent state={state} selectedAgent={selectedAgent} focusAgent={focusAgent} showLogs={showLogs} toast={toast} stopMission={stopMission} /></div>
+    <div hidden={tab !== 'chat'}><Chat state={state} selectedCabin={selectedCabin} scroller={scroller} active={tab === 'chat'} /></div>
     <div hidden={tab !== 'logs'}><Logs state={state} selectedCabin={selectedCabin} target={logTarget} scroller={scroller} active={tab === 'logs'} /></div>
     <div hidden={tab !== 'sessions'}><Sessions sessions={sessions} error={sessionError} expandedId={expandedSession} /></div>
   </>;

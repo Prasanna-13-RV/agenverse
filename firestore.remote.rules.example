@@ -15,6 +15,19 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/members/$(request.auth.uid)).data.uid == request.auth.uid
         && get(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/members/$(request.auth.uid)).data.email == request.auth.token.email);
     }
+    // The person who queued a prompt or command is still the owner or an approved member.
+    function requesterApproved(data) {
+      return (data.uid == 'REPLACE_WITH_OWNER_UID'
+        && get(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/superAdmins/$(data.uid)).data.uid == data.uid
+        && get(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/superAdmins/$(data.uid)).data.email == data.email)
+        || (get(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/members/$(data.uid)).data.approved == true
+        && get(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/members/$(data.uid)).data.uid == data.uid
+        && get(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/members/$(data.uid)).data.email == data.email);
+    }
+    function laptopOnline(instanceId) {
+      return get(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/state/current).data.instanceId == instanceId
+        && get(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/state/current).data.updatedAt > request.time - duration.value(45, 's');
+    }
     function bootstrapIdentity(uid) {
       return request.auth != null && request.auth.uid == uid
         && uid == 'REPLACE_WITH_OWNER_UID'
@@ -72,12 +85,16 @@ service cloud.firestore {
       allow get: if editor();
       allow list: if false;
       allow create, update: if editor()
-        && request.resource.data.keys().hasOnly(['cabins', 'keepAwake', 'instanceId', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['cabins', 'keepAwake', 'pending', 'sessions', 'features', 'instanceId', 'updatedAt'])
         && request.resource.data.keys().hasAll(['cabins', 'keepAwake', 'instanceId'])
         && request.resource.data.cabins is list
         && request.resource.data.cabins.size() <= 100
         && request.resource.data.keepAwake is map
         && request.resource.data.keepAwake.keys().hasOnly(['status', 'error'])
+        && (!('pending' in request.resource.data) || (request.resource.data.pending is list && request.resource.data.pending.size() <= 20))
+        && (!('sessions' in request.resource.data) || (request.resource.data.sessions is list && request.resource.data.sessions.size() <= 15))
+        && (!('features' in request.resource.data) || (request.resource.data.features is map
+          && request.resource.data.features.keys().hasOnly(['lock', 'camera', 'cameraReady', 'telegram', 'telegramBot'])))
         && request.resource.data.instanceId is string
         && request.resource.data.instanceId.size() <= 64
         && ((!exists(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/state/current)
@@ -105,28 +122,25 @@ service cloud.firestore {
     match /agenverseRemote/REPLACE_WITH_OFFICE_ID/control/session {
       allow get: if editor();
       allow list, delete: if false;
+      // Start: enabled=true, sleep=false. Off: enabled=false, sleep=true on the running session (laptop sleeps).
       allow create, update: if editor()
-        && request.resource.data.keys().hasOnly(['enabled', 'instanceId', 'sessionId', 'graceMinutes', 'startedAt', 'heartbeatAt'])
-        && request.resource.data.keys().hasAll(['enabled', 'instanceId', 'sessionId', 'graceMinutes', 'startedAt', 'heartbeatAt'])
+        && request.resource.data.keys().hasOnly(['enabled', 'sleep', 'instanceId', 'sessionId', 'startedAt', 'updatedAt'])
+        && request.resource.data.keys().hasAll(['enabled', 'sleep', 'instanceId', 'sessionId', 'startedAt', 'updatedAt'])
         && request.resource.data.enabled is bool
+        && request.resource.data.sleep is bool
         && request.resource.data.sessionId is string
         && request.resource.data.sessionId.size() >= 16
         && request.resource.data.sessionId.size() <= 64
-        && request.resource.data.graceMinutes is int
-        && request.resource.data.graceMinutes >= 1
-        && request.resource.data.graceMinutes <= 10
-        && request.resource.data.heartbeatAt == request.time
+        && request.resource.data.updatedAt == request.time
         && get(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/state/current).data.instanceId == request.resource.data.instanceId
         && get(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/state/current).data.updatedAt > request.time - duration.value(45, 's')
-        && ((!exists(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/control/session)
-             && request.resource.data.enabled == true && request.resource.data.startedAt == request.time)
-            || (request.resource.data.sessionId == resource.data.sessionId
+        && ((request.resource.data.enabled == true && request.resource.data.sleep == false
+             && request.resource.data.startedAt == request.time)
+          || (request.resource.data.enabled == false && request.resource.data.sleep == true
+             && resource != null && resource.data.enabled == true
+             && request.resource.data.sessionId == resource.data.sessionId
              && request.resource.data.startedAt == resource.data.startedAt
-             && request.resource.data.instanceId == resource.data.instanceId
-             && (request.resource.data.enabled == false
-                 || (resource.data.enabled == true
-                     && resource.data.heartbeatAt > request.time - duration.value(resource.data.graceMinutes, 'm'))))
-            || (request.resource.data.enabled == true && request.resource.data.startedAt == request.time));
+             && request.resource.data.instanceId == resource.data.instanceId));
     }
     match /agenverseRemote/REPLACE_WITH_OFFICE_ID/accessRequests/{uid} {
       allow get, list: if editor();
@@ -147,20 +161,12 @@ service cloud.firestore {
       allow delete: if false;
     }
     match /agenverseRemote/REPLACE_WITH_OFFICE_ID/prompts/{promptId} {
-      function requesterApproved() {
-        return (resource.data.uid == 'REPLACE_WITH_OWNER_UID'
-          && get(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/superAdmins/$(resource.data.uid)).data.uid == resource.data.uid
-          && get(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/superAdmins/$(resource.data.uid)).data.email == resource.data.email)
-          || (get(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/members/$(resource.data.uid)).data.approved == true
-          && get(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/members/$(resource.data.uid)).data.uid == resource.data.uid
-          && get(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/members/$(resource.data.uid)).data.email == resource.data.email);
-      }
       allow get, list: if editor();
       allow update: if editor()
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'prompt'])
         && !('prompt' in request.resource.data)
         && ((resource.data.status == 'queued' && (request.resource.data.status == 'rejected'
-            || (request.resource.data.status == 'claimed' && requesterApproved())))
+            || (request.resource.data.status == 'claimed' && requesterApproved(resource.data))))
           || (resource.data.status == 'claimed' && request.resource.data.status in ['started', 'rejected']));
       allow delete: if false;
       allow create: if editor()
@@ -181,6 +187,64 @@ service cloud.firestore {
         && request.resource.data.expiresAt <= request.time + duration.value(30, 's')
         && get(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/state/current).data.instanceId == request.resource.data.instanceId
         && get(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/state/current).data.updatedAt > request.time - duration.value(45, 's');
+    }
+    // Phone commands: lock the laptop or approve/reject/answer an agent. The text (answer) is erased on claim.
+    match /agenverseRemote/REPLACE_WITH_OFFICE_ID/commands/{commandId} {
+      allow get, list: if editor();
+      allow update: if editor()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'text', 'error'])
+        && !('text' in request.resource.data)
+        && (!('error' in request.resource.data) || (request.resource.data.error is string && request.resource.data.error.size() <= 300))
+        && ((resource.data.status == 'queued' && (request.resource.data.status == 'rejected'
+            || (request.resource.data.status == 'claimed' && requesterApproved(resource.data))))
+          || (resource.data.status == 'claimed' && request.resource.data.status in ['done', 'rejected']));
+      allow delete: if false;
+      allow create: if editor()
+        && request.resource.data.keys().hasOnly(['uid', 'email', 'action', 'targetId', 'text', 'instanceId', 'status', 'createdAt', 'expiresAt'])
+        && request.resource.data.keys().hasAll(['uid', 'email', 'action', 'targetId', 'instanceId', 'status', 'createdAt', 'expiresAt'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.status == 'queued'
+        && request.resource.data.action in ['lock', 'approve', 'reject', 'answer', 'telegram-link', 'telegram-unlink']
+        && request.resource.data.targetId is string
+        && request.resource.data.targetId.size() <= 128
+        && (!('text' in request.resource.data) || (request.resource.data.text is string
+          && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 4000))
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.expiresAt is timestamp
+        && request.resource.data.expiresAt > request.time
+        && request.resource.data.expiresAt <= request.time + duration.value(30, 's')
+        && laptopOnline(request.resource.data.instanceId);
+    }
+    // Laptop camera: owner only. The phone writes a WebRTC offer; the laptop relay writes the answer.
+    match /agenverseRemote/REPLACE_WITH_OFFICE_ID/camera/live {
+      allow get: if owner();
+      allow list, delete: if false;
+      allow create, update: if owner()
+        && request.resource.data.keys().hasOnly(['uid', 'email', 'instanceId', 'sessionId', 'offer', 'answer', 'status', 'error', 'updatedAt'])
+        && request.resource.data.keys().hasAll(['uid', 'email', 'instanceId', 'sessionId', 'offer', 'answer', 'status', 'error', 'updatedAt'])
+        && request.resource.data.uid is string && request.resource.data.email is string
+        && request.resource.data.sessionId is string && request.resource.data.sessionId.size() >= 16 && request.resource.data.sessionId.size() <= 64
+        && request.resource.data.offer is string && request.resource.data.offer.size() <= 20000
+        && request.resource.data.answer is string && request.resource.data.answer.size() <= 20000
+        && request.resource.data.error is string && request.resource.data.error.size() <= 300
+        && request.resource.data.status in ['requested', 'answered', 'failed', 'ended']
+        && request.resource.data.updatedAt == request.time
+        && laptopOnline(request.resource.data.instanceId);
+    }
+    match /agenverseRemote/REPLACE_WITH_OFFICE_ID/camera/photo {
+      allow get: if owner();
+      allow list, delete: if false;
+      allow create, update: if owner()
+        && request.resource.data.keys().hasOnly(['uid', 'email', 'instanceId', 'requestId', 'image', 'status', 'error', 'updatedAt'])
+        && request.resource.data.keys().hasAll(['uid', 'email', 'instanceId', 'requestId', 'image', 'status', 'error', 'updatedAt'])
+        && request.resource.data.uid is string && request.resource.data.email is string
+        && request.resource.data.requestId is string && request.resource.data.requestId.size() >= 16 && request.resource.data.requestId.size() <= 64
+        && request.resource.data.image is string && request.resource.data.image.size() <= 700000
+        && request.resource.data.error is string && request.resource.data.error.size() <= 300
+        && request.resource.data.status in ['requested', 'ready', 'failed']
+        && request.resource.data.updatedAt == request.time
+        && laptopOnline(request.resource.data.instanceId);
     }
   }
 }

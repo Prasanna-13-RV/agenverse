@@ -1,0 +1,26 @@
+# Runs the AgenVerse laptop backend (local office, Firebase phone relay and Telegram bot) on your own machine.
+# Nothing here is a paid server: the container runs on the laptop and only talks out to Firebase and Telegram.
+services:
+  agenverse:
+    build: .
+    image: agenverse-office
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      AGENVERSE_BIND_HOST: 0.0.0.0
+      AGENVERSE_DATA_DIR: /data
+      COPILOT_HOME: /copilot
+      # Windows-only features cannot work inside a Linux container.
+      AGENVERSE_REMOTE_KEEP_AWAKE: "0"
+      AGENVERSE_REMOTE_LOCK: "0"
+    ports:
+      # Published on the host's loopback only, same as `npm start`.
+      - "127.0.0.1:4173:4173"
+    volumes:
+      - agenverse-data:/data
+      - ${COPILOT_HOME_DIR:-~/.copilot}:/copilot
+      # Folders the agents may work in. Change the left side to your projects folder.
+      - ${AGENVERSE_WORKSPACE_DIR:-./workspace}:/workspace
+
+volumes:
+  agenverse-data:

@@ -1,6 +1,6 @@
 # AgenVerse
 
-AgenVerse runs the 3D office animation locally in the browser. The optional remote phone UI uses Firebase for compact office status and prompt handoff; it does not send animation frames or stream full activity logs.
+AgenVerse runs the 3D office animation locally in the browser. The optional remote phone UI uses Firebase for compact office status and prompt handoff; it does not send animation frames or stream full activity logs. Signed-in, approved phones also get a **Chat** tab: the delegation flow plus the latest 30 chat lines per cabin (each trimmed to 240 characters, without tool output or details) are included in the same batched status write, so chat adds no extra Firestore writes. These lines can include your prompt text and agent messages; guest QR views never receive them.
 
 ## Local development
 
@@ -61,14 +61,36 @@ Sign in on the phone with an enabled Firebase Email/Password account. Prompts ar
 
 After deploying the website and setting `AGENVERSE_REMOTE_PUBLIC_URL` on the laptop, sign in on the desktop and choose **Share read-only QR**. The QR contains an unguessable link valid for one hour, and can be revoked from the desktop. Anyone who receives or forwards the link can see cabin and agent names and status without signing in. The guest Firestore document omits prompts, logs, workspace paths, and results; it cannot be edited or listed by guests. Treat the link as a secret and do not share it if that status is sensitive. Existing rules must not contain a broader overlapping allow rule.
 
-Approved accounts can currently send prompts remotely. Full remote editing, including handling approvals and applying workspace changes, is not implemented; these actions remain on the laptop.
+Approved accounts can send prompts and handle AgenVerse approvals and questions remotely. Reviewing and applying staged workspace changes remains on the laptop.
 
 ### Optional Windows keep-awake
 
-After confirming your organization's policies permit it, set `AGENVERSE_REMOTE_KEEP_AWAKE=1` on the laptop, restart the relay, and deploy the updated Firestore rules. Sign in on the phone and select **Start keep-awake session**. The phone must remain connected and its page able to send heartbeats; mobile browsers can suspend background tabs. Choose a disconnect grace period from one to ten minutes (default two); changes take effect on the next heartbeat. A session is limited to eight hours. End it on the phone or wait for the grace period after losing contact. An unexpected helper failure is shown on the phone; start a new session to retry.
+After confirming your organization's policies permit it, set `AGENVERSE_REMOTE_KEEP_AWAKE=1` on the laptop, restart the relay, and publish the updated Firestore rules (the `control/session` rule changed). Sign in on the phone, open **Laptop**, and select **Keep laptop awake**. The laptop stays awake until you press **Off**, even if the phone closes the page or loses its connection; there is no grace period and no phone heartbeat. As a safety net, a session still ends automatically after eight hours. **Off** (tap twice to confirm) releases the keep-awake request, locks Windows, and puts the laptop to sleep about three seconds later. Laptops with classic sleep use `SetSuspendState` (S3 sleep); Modern Standby laptops, which offer no programmatic standby, hibernate instead (hibernation must be enabled: `powercfg /hibernate on`). Once asleep, the laptop shows as offline and the phone cannot wake it. Off commands older than two minutes or meant for a previous relay run are ignored, so restarting `npm start` never sleeps the laptop by surprise. Failures are shown on the phone; start a new session to retry.
 
-The feature makes a temporary Windows system keep-awake request; it does not change Windows power settings or unlock the laptop. Lock Windows separately with Win+L before leaving it unattended. A laptop can still sleep or shut down due to company policy, explicit user action, lid behavior, battery, hardware, or power loss. It cannot wake a laptop that is already asleep. Verify the behavior with the laptop locked and plugged in before relying on it.
+The feature makes a temporary Windows system keep-awake request through a hidden PowerShell helper that calls `SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)`; the request is released when the session ends, the relay stops, or the helper exits. It does not change Windows power settings, keep the display on, or unlock the laptop. Use **Lock laptop** on the phone (or Win+L) before leaving it unattended. A laptop can still sleep or shut down due to company policy, explicit user action, lid behavior, battery, hardware, or power loss. Verify the behavior with the laptop locked and plugged in before relying on it.
 
+### Lock, approvals, and sessions from the phone
+
+- **Lock laptop** (Laptop tab, tap twice) shows the normal Windows lock screen through `LockWorkStation`. Agents and prompts keep running in the background. Unlocking always needs your Windows password or PIN at the laptop; the phone can never unlock it. Set `AGENVERSE_REMOTE_LOCK=0` to turn this off.
+- **Needs you** (Office tab) lists AgenVerse approvals and agent questions. Approve, reject, or answer them from the phone; the phone vibrates when a new one arrives (toggle in Settings).
+- **VS Code & other sessions** (Laptop tab) lists Copilot sessions running in VS Code or the Copilot CLI and shows when one is waiting. Those apps only accept approvals on the laptop, so answer them there or run the task in an AgenVerse cabin instead. Android Studio does not report its Copilot sessions.
+
+### Optional camera
+
+Set `AGENVERSE_REMOTE_CAMERA=1`, restart the relay, publish the updated Firestore rules, and keep the AgenVerse page open in a laptop browser with camera permission. The phone's **Camera** tab can take a photo or start a live view (stops after 15 minutes). The laptop page shows a banner and the camera light turns on while the camera is in use. Live video goes directly between the browser tabs over WebRTC (STUN only, so very strict networks can block it); photos pass through Firestore once and the phone deletes them after loading. Only the office owner can use the camera. Check your organization's policy before enabling it.
+
+### Phone app (PWA) and Telegram
+
+AgenVerse uses two phone channels with different jobs:
+
+- **Phone app (PWA)** — the full experience: live 3D office, Chat, Prompt, Laptop controls, Camera and Settings. The bottom bar holds the four main tabs (Office, Chat, Prompt, Laptop); the **☰ menu** (top left) opens every section, including Camera, Telegram and Settings, plus **Install app** and Sign out. To install it, open the Vercel URL and choose **Install app** from the menu, or the browser's *Add to Home screen* (iPhone: Safari → Share → Add to Home Screen). It opens full-screen with its own icon. The service worker caches only the app shell for faster start-up; office data always comes live from Firebase and nothing private is cached.
+- **Telegram bot** — optional extras: push alerts for new approvals, questions and finished tasks with one-tap Approve/Reject, plus `/status`, `/prompt`, `/lock`, `/awake`, `/off` and `/photo`. It runs inside the laptop backend with long polling, so it needs no public server. Set `AGENVERSE_TELEGRAM_BOT_TOKEN` (from @BotFather), restart, then connect from the PWA's **☰ menu → Telegram**. See [docs/TELEGRAM.md](docs/TELEGRAM.md) for setup, pairing, privacy and policy notes.
+
+After updating to this version, republish the Firestore rules: the relay now publishes `telegram` status fields and accepts the owner-only `telegram-link` / `telegram-unlink` commands.
+
+## Docker
+
+The laptop backend can also run with `docker compose up -d --build` on your own machine (no paid server). Keep-awake, lock and sleep need Windows APIs, so they only work with `npm start` on the Windows host. See [docs/DOCKER.md](docs/DOCKER.md).
 ### Requesting access
 
 Create a separate Firebase Email/Password account for the person who may request access. Put that account's UID in `REPLACE_WITH_REQUESTER_UID` in the rules. Share the deployed phone site's URL followed by `/#request-access`; the requester signs in with their own account and sends a request. The example rules allow that account to submit at most one request per minute. Extend the allowlist deliberately for additional requester accounts.
@@ -81,7 +103,7 @@ Animation is local (`src/main.js`); it does not make Firebase requests per frame
 
 As a rough implementation-specific estimate, eight hours of an unchanged but connected office means about 1,440 heartbeat writes. Each heartbeat also reads the state document in a Firestore transaction; one connected phone receives the snapshot update. That is roughly 1,440 writes and 2,880 reads (laptop transaction reads plus phone listener reads), before initial connection, reconnects, status changes, prompt traffic, membership checks, or security-rule reads. This is an estimate, not a free-tier guarantee. Check [current Firestore quotas](https://firebase.google.com/docs/firestore/quotas) and monitor actual usage in Firebase; limits and other services' plans can change.
 
-An active keep-awake session adds approximately 960 phone heartbeat writes in eight hours, plus transaction and rules reads and the laptop's session-listener reads. These are additional to the office relay traffic above.
+Keep-awake adds only two phone writes per session (start and Off), plus the related transaction, rules, and laptop session-listener reads.
 
 Access requests, acknowledgments, their listener updates, and reconnects add further reads and writes.
 

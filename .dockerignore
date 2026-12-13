@@ -1,0 +1,13 @@
+node_modules
+dist
+data
+workspace
+.git
+.tmp-cabin
+.tsupgrader
+.env
+.env.*
+*-firebase-adminsdk-*.json
+*.log
+Dockerfile
+docker-compose.yml

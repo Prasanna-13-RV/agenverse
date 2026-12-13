@@ -95,20 +95,59 @@ test('remote rules isolate requesters and bound phone sessions', { skip: !proces
     await assert.rejects(getDocs(collection(requester, `${path}/accessRequests`)), denied);
     await updateDoc(request(owner), { status: 'acknowledged' });
 
-    await setDoc(control(owner), { enabled: true, instanceId: 'laptop', sessionId: 'session-1234567890',
-      graceMinutes: 2, startedAt: serverTimestamp(), heartbeatAt: serverTimestamp() });
-    await updateDoc(control(owner), { heartbeatAt: serverTimestamp() });
-    await updateDoc(control(owner), { enabled: false, heartbeatAt: serverTimestamp() });
-    await assert.rejects(updateDoc(control(owner), { enabled: true, heartbeatAt: serverTimestamp() }), denied);
-    await admin.doc(`${path}/control/session`).update({ enabled: true, heartbeatAt: AdminTimestamp.fromMillis(Date.now() - 180_000) });
-    await assert.rejects(updateDoc(control(owner), { heartbeatAt: serverTimestamp() }), denied);
+    const startSession = (sessionId) => ({ enabled: true, sleep: false, instanceId: 'laptop', sessionId,
+      startedAt: serverTimestamp(), updatedAt: serverTimestamp() });
+    await assert.rejects(setDoc(control(requester), startSession('session-1234567890')), denied);
+    await setDoc(control(owner), startSession('session-1234567890'));
+    await assert.rejects(setDoc(control(owner), { ...startSession('session-1234567890'), graceMinutes: 2 }), denied);
+    await assert.rejects(updateDoc(control(owner), { enabled: false, sleep: true, sessionId: 'session-different-12', updatedAt: serverTimestamp() }), denied);
+    await updateDoc(control(owner), { enabled: false, sleep: true, updatedAt: serverTimestamp() });
+    await assert.rejects(updateDoc(control(owner), { enabled: false, sleep: true, updatedAt: serverTimestamp() }), denied);
+    await assert.rejects(updateDoc(control(owner), { enabled: true, updatedAt: serverTimestamp() }), denied);
+    await setDoc(control(owner), startSession('session-abcdefghijkl'));
     await admin.doc(`${path}/state/current`).update({ updatedAt: AdminTimestamp.fromMillis(Date.now() - 60_000) });
     const missions = [];
     const relayDb = new FirebaseClientDb(editor);
     const relay = new RemoteOffice({ db: relayDb, officeId: 'REPLACE_WITH_OFFICE_ID',
-      engine: { snapshot: () => ({ cabins: [] }), startMission: async (...args) => missions.push(args) },
+      engine: { snapshot: () => ({ cabins: [], approvals: [{ id: 'approval-1', cabinId: 'one', role: 'Coder', kind: 'shell', risk: 'high', title: 'Run npm test', detail: 'npm test' }] }),
+        startMission: async (...args) => missions.push(args), decideApproval: (id, decision) => missions.push(['decide', id, decision]) },
+      lock: async () => missions.push(['lock']),
       authorize: async () => true });
     await relay.publish();
+    const published = (await getDoc(doc(editor, `${path}/state/current`))).data();
+    assert.equal(published.pending[0].id, 'approval-1');
+    assert.deepEqual(published.features, { lock: true, camera: false, cameraReady: false, telegram: 'off', telegramBot: '' });
+    const commandBody = (extra = {}) => ({ uid: 'editor', email: 'editor@worldline.com', action: 'approve', targetId: 'approval-1',
+      instanceId: relay.instanceId, status: 'queued', createdAt: serverTimestamp(), expiresAt: Timestamp.fromMillis(Date.now() + 20_000), ...extra });
+    await assert.rejects(setDoc(doc(collection(editor, `${path}/commands`)), commandBody({ action: 'shutdown' })), denied);
+    await assert.rejects(setDoc(doc(collection(editor, `${path}/commands`)), commandBody({ uid: 'pending' })), denied);
+    await assert.rejects(setDoc(doc(collection(editor, `${path}/commands`)), commandBody({ instanceId: 'old-laptop' })), denied);
+    await assert.rejects(setDoc(doc(collection(stranger, `${path}/commands`)), commandBody()), denied);
+    const command = doc(collection(editor, `${path}/commands`));
+    await setDoc(command, commandBody());
+    await assert.rejects(updateDoc(command, { status: 'done' }), denied);
+    await relay.processCommand(relayDb.collection('agenverseRemote').doc('REPLACE_WITH_OFFICE_ID').collection('commands').doc(command.id));
+    assert.equal((await getDoc(command)).data().status, 'done');
+    assert.deepEqual(missions.at(-1), ['decide', 'approval-1', 'approve']);
+    const lockCommand = doc(collection(editor, `${path}/commands`));
+    await setDoc(lockCommand, commandBody({ action: 'lock', targetId: '' }));
+    await relay.processCommand(relayDb.collection('agenverseRemote').doc('REPLACE_WITH_OFFICE_ID').collection('commands').doc(lockCommand.id));
+    assert.equal((await getDoc(lockCommand)).data().status, 'done');
+    assert.deepEqual(missions.at(-1), ['lock']);
+    missions.length = 0;
+    const live = { uid: 'REPLACE_WITH_OWNER_UID', email: 'admin@worldline.com', instanceId: relay.instanceId, sessionId: 'live-session-123456',
+      offer: 'v=0', answer: '', status: 'requested', error: '', updatedAt: serverTimestamp() };
+    await assert.rejects(setDoc(doc(editor, `${path}/camera/live`), { ...live, uid: 'editor', email: 'editor@worldline.com' }), denied);
+    await assert.rejects(setDoc(doc(owner, `${path}/camera/live`), { ...live, offer: 'x'.repeat(20_001) }), denied);
+    await setDoc(doc(owner, `${path}/camera/live`), live);
+    await assert.rejects(getDoc(doc(editor, `${path}/camera/live`)), denied);
+    await updateDoc(doc(owner, `${path}/camera/live`), { status: 'answered', answer: 'v=0', updatedAt: serverTimestamp() });
+    const photo = { uid: 'REPLACE_WITH_OWNER_UID', email: 'admin@worldline.com', instanceId: relay.instanceId, requestId: 'photo-request-123456',
+      image: '', status: 'requested', error: '', updatedAt: serverTimestamp() };
+    await assert.rejects(setDoc(doc(editor, `${path}/camera/photo`), photo), denied);
+    await setDoc(doc(owner, `${path}/camera/photo`), photo);
+    await updateDoc(doc(owner, `${path}/camera/photo`), { status: 'ready', image: 'data:image/jpeg;base64,AAAA', updatedAt: serverTimestamp() });
+    await updateDoc(doc(owner, `${path}/camera/photo`), { image: '', updatedAt: serverTimestamp() });
     const prompt = doc(collection(editor, `${path}/prompts`));
     await setDoc(prompt, { uid: 'editor', email: 'editor@worldline.com', instanceId: relay.instanceId,
       cabinId: 'one', prompt: 'hello', status: 'queued', createdAt: serverTimestamp(), expiresAt: Timestamp.fromMillis(Date.now() + 20_000) });

@@ -1,17 +1,41 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { deleteField, serverTimestamp, Timestamp } from 'firebase/firestore';
 import { KeepAwake } from './keep-awake.mjs';
+import { buildChain, CHAT_KINDS } from '../src/delegation.js';
 
 const LEASE_MS = 45_000;
 const HEARTBEAT_MS = 20_000;
 const UPDATE_MS = 2_000;
 const SHARE_MS = 60 * 60_000;
+const CHAT_MESSAGES = 30;
+const CHAT_TEXT = 240;
 
-export function remoteSnapshot(snapshot) {
+function cabinEntries(snapshot, cabin) {
+  return (snapshot.activity || []).filter((entry) => entry.cabinId === cabin.id && entry.missionId === cabin.missionId)
+    .sort((a, b) => String(a.t).localeCompare(String(b.t)));
+}
+
+function cabinChain(snapshot, cabin) {
+  return buildChain(cabinEntries(snapshot, cabin), 16).map((role) => String(role).slice(0, 40));
+}
+
+// Recent chat lines for approved phones. Full tool details stay on the laptop.
+function cabinChat(snapshot, cabin) {
+  return cabinEntries(snapshot, cabin).filter((entry) => CHAT_KINDS.has(entry.kind)).slice(-CHAT_MESSAGES)
+    .map((entry) => ({
+      n: Number(entry.n) || 0, t: String(entry.t || ''), kind: String(entry.kind),
+      role: String(entry.role || '').slice(0, 40), text: String(entry.text || '').slice(0, CHAT_TEXT),
+    }));
+}
+
+// `chat` is only for the approved-user state document, never for guest share views.
+export function remoteSnapshot(snapshot, { chat = false } = {}) {
   return {
     cabins: snapshot.cabins.map((cabin) => ({
       id: cabin.id, name: cabin.name, index: cabin.index, color: cabin.color,
       status: cabin.status, questions: cabin.questions, approvals: cabin.approvals, changes: cabin.changes,
+      chain: cabinChain(snapshot, cabin),
+      ...(chat ? { chat: cabinChat(snapshot, cabin) } : {}),
       agents: cabin.agents.map((agent) => ({
         id: agent.id, role: agent.role, isChief: agent.isChief, parentId: agent.parentId,
         depth: agent.depth, state: agent.state,
@@ -20,8 +44,38 @@ export function remoteSnapshot(snapshot) {
   };
 }
 
+const text = (value, max) => String(value ?? '').slice(0, max);
+
+// Approvals and questions waiting for a person, so approved phones can answer them. Editors only.
+export function remotePending(snapshot) {
+  const approvals = (snapshot.approvals || []).map((item) => ({
+    id: text(item.id, 128), type: 'approval', cabinId: text(item.cabinId, 64), role: text(item.role, 40),
+    kind: text(item.kind, 40), risk: text(item.risk, 20), title: text(item.title, 200), detail: text(item.detail, 600),
+  }));
+  const questions = (snapshot.questions || []).map((item) => ({
+    id: text(item.id, 128), type: 'question', cabinId: text(item.cabinId, 64), role: text(item.role, 40),
+    question: text(item.question, 600), choices: (item.choices || []).slice(0, 8).map((choice) => text(choice, 120)),
+  }));
+  return [...approvals, ...questions].slice(0, 20);
+}
+
+// VS Code / Copilot CLI sessions running on the laptop. Titles and state only; paths and logs stay local.
+export function remoteSessions(list) {
+  return (list || []).slice(0, 15).map((item) => ({
+    id: text(item.id, 64), title: text(item.title, 110), client: text(item.client, 60), state: text(item.state, 20),
+  }));
+}
+
+const COMMAND_ACTIONS = new Set(['lock', 'approve', 'reject', 'answer', 'telegram-link', 'telegram-unlink']);
+const OWNER_ACTIONS = new Set(['telegram-link', 'telegram-unlink']);
+const CAMERA_FRESH_MS = 60_000;
+const MAX_PHOTO = 700_000;
+
 export class RemoteOffice {
-  constructor({ db, engine, officeId, keepAwake = false, authorize = async () => false, onFailure = () => {} }) {
+  constructor({
+    db, engine, officeId, keepAwake = false, authorize = async () => false, isOwner = async () => false,
+    lock = null, externalSessions = null, camera = null, telegram = null, onFailure = () => {},
+  }) {
     if (!/^[a-zA-Z0-9_-]{1,64}$/.test(officeId || '')) throw new Error('Remote office ID must contain 1-64 letters, numbers, underscores, or hyphens.');
     this.engine = engine;
     this.authorize = authorize;
@@ -44,12 +98,67 @@ export class RemoteOffice {
     this.dirty = false;
     this.publishing = false;
     this.keepAwake = keepAwake ? new KeepAwake({ instanceId: this.instanceId, onChange: () => this.schedule() }) : null;
+    this.isOwner = isOwner;
+    this.lock = lock;
+    this.externalSessions = externalSessions;
+    this.sessionList = [];
+    this.commands = db.collection('agenverseRemote').doc(officeId).collection('commands');
+    this.camera = camera?.enabled ? camera : null;
+    this.cameraLive = db.collection('agenverseRemote').doc(officeId).collection('camera').doc('live');
+    this.cameraPhoto = db.collection('agenverseRemote').doc(officeId).collection('camera').doc('photo');
+    this.cameraHandled = new Set();
+    this.telegram = telegram;
+  }
+
+  features() {
+    return {
+      lock: Boolean(this.lock), camera: Boolean(this.camera), cameraReady: Boolean(this.camera?.connected),
+      telegram: this.telegram?.state() || 'off', telegramBot: text(this.telegram?.username, 64),
+    };
+  }
+
+  // Keep-awake on/off from the laptop itself (Telegram). Uses the same document as the phone, so both stay in sync.
+  async setKeepAwake(on) {
+    if (!this.keepAwake) throw new Error('Keep-awake is turned off on the laptop. Set AGENVERSE_REMOTE_KEEP_AWAKE=1.');
+    await this.db.runTransaction(async (tx) => {
+      const [current, state] = await Promise.all([tx.get(this.session), tx.get(this.state)]);
+      if (!this.ownsLease(state)) throw new Error('The phone relay is not connected.');
+      const data = current.data();
+      if (on) {
+        tx.set(this.session, { enabled: true, sleep: false, instanceId: this.instanceId, sessionId: randomUUID(),
+          startedAt: serverTimestamp(), updatedAt: serverTimestamp() });
+      } else {
+        if (data?.enabled !== true || data.instanceId !== this.instanceId) throw new Error('Keep-awake is not on.');
+        tx.update(this.session, { enabled: false, sleep: true, updatedAt: serverTimestamp() });
+      }
+    });
+  }
+
+  keepAwakeOn() {
+    return ['active', 'starting'].includes(this.keepAwake?.status);
+  }
+
+  async refreshSessions() {
+    if (!this.externalSessions || this.closed) return;
+    try {
+      const next = remoteSessions(await this.externalSessions.list());
+      if (JSON.stringify(next) !== JSON.stringify(this.sessionList)) {
+        this.sessionList = next;
+        this.schedule();
+      }
+    } catch (error) {
+      console.error('Unable to list laptop sessions:', error.message);
+    }
   }
 
   publish() {
     const write = this.writeQueue.then(async () => {
       if (this.closed) return;
-      const snapshot = remoteSnapshot(this.engine.snapshot());
+      const local = this.engine.snapshot();
+      const snapshot = remoteSnapshot(local, { chat: true });
+      snapshot.pending = remotePending(local);
+      snapshot.sessions = this.sessionList;
+      snapshot.features = this.features();
       snapshot.keepAwake = this.keepAwake
         ? { status: this.keepAwake.status, error: this.keepAwake.error }
         : { status: 'disabled', error: '' };
@@ -198,8 +307,147 @@ export class RemoteOffice {
     }
   }
 
+  ownsLease(state) {
+    const owner = state.data();
+    return owner?.instanceId === this.instanceId && owner.updatedAt?.toMillis()
+      && Date.now() - owner.updatedAt.toMillis() < LEASE_MS;
+  }
+
+  async runCommand({ action, targetId, text: value, uid, email }) {
+    if (OWNER_ACTIONS.has(action)) {
+      if (!this.telegram) throw new Error('Telegram is not set up on the laptop. Add AGENVERSE_TELEGRAM_BOT_TOKEN to .env and restart.');
+      if (!(await this.isOwner(uid, email))) throw new Error('Only the office owner can connect Telegram.');
+      if (action === 'telegram-link') this.telegram.allowLink(targetId);
+      else await this.telegram.unlink();
+      this.schedule();
+    } else if (action === 'lock') {
+      if (!this.lock) throw new Error('Locking from the phone is turned off on the laptop.');
+      await this.lock();
+      console.log('Remote lock: the laptop was locked from the phone.');
+    } else if (action === 'answer') {
+      this.engine.answerQuestion(targetId, { answer: value });
+    } else {
+      this.engine.decideApproval(targetId, action);
+    }
+  }
+
+  // Phone commands: lock the laptop, or approve/reject/answer what an agent is waiting for.
+  async processCommand(ref) {
+    const key = `command:${ref.id}`;
+    if (this.inflight.has(key) || this.closed) return;
+    this.inflight.add(key);
+    try {
+      const claimed = await this.db.runTransaction(async (tx) => {
+        const [request, state] = await Promise.all([tx.get(ref), tx.get(this.state)]);
+        const data = request.data();
+        if (!data || data.status !== 'queued' || !this.ownsLease(state)) return null;
+        const expires = data.expiresAt?.toMillis();
+        const valid = data.instanceId === this.instanceId && Number.isFinite(expires) && expires > Date.now()
+          && typeof data.uid === 'string' && data.uid.length > 0 && typeof data.email === 'string' && data.email.length > 0
+          && COMMAND_ACTIONS.has(data.action) && typeof data.targetId === 'string' && data.targetId.length <= 128
+          && (data.action === 'lock' || data.targetId.length > 0)
+          && (data.action !== 'answer' || (typeof data.text === 'string' && data.text.trim().length > 0 && data.text.length <= 4000));
+        const claim = valid ? { action: data.action, targetId: data.targetId, text: data.text, uid: data.uid, email: data.email } : null;
+        tx.update(ref, { status: valid ? 'claimed' : 'rejected', text: deleteField() });
+        return claim;
+      });
+      if (!claimed) return;
+      let permitted = false;
+      try { permitted = !this.closed && await this.authorize(claimed.uid, claimed.email); }
+      catch (error) { console.error('Remote command authorization failed:', error.message); }
+      if (!permitted) {
+        await ref.update({ status: 'rejected', error: 'Not allowed.' });
+        return;
+      }
+      try {
+        await this.runCommand(claimed);
+      } catch (error) {
+        await ref.update({ status: 'rejected', error: text(error.message || 'Failed.', 300) });
+        return;
+      }
+      await ref.update({ status: 'done' });
+    } catch (error) {
+      console.error('Remote command processing failed:', error.message);
+    } finally {
+      this.inflight.delete(key);
+    }
+  }
+
+  fresh(data) {
+    const at = data?.updatedAt?.toMillis();
+    return data?.instanceId === this.instanceId && Number.isFinite(at) && Math.abs(Date.now() - at) < CAMERA_FRESH_MS;
+  }
+
+  // Writes the laptop's reply only if the phone has not replaced the request in the meantime.
+  async replyCamera(ref, field, id, value) {
+    await this.db.runTransaction(async (tx) => {
+      const current = (await tx.get(ref)).data();
+      if (current?.[field] !== id || current.status !== 'requested') return;
+      tx.update(ref, { ...value, updatedAt: serverTimestamp() });
+    });
+  }
+
+  async handleLive(data) {
+    if (!this.camera || !data) return;
+    if (data.status === 'ended') {
+      this.camera.endLive(data.sessionId);
+      return;
+    }
+    const id = data.sessionId;
+    if (data.status !== 'requested' || typeof id !== 'string' || this.cameraHandled.has(id) || !this.fresh(data)) return;
+    this.cameraHandled.add(id);
+    try {
+      if (!(await this.isOwner(data.uid, data.email))) throw new Error('Only the office owner can use the camera.');
+      if (typeof data.offer !== 'string' || !data.offer || data.offer.length > 20_000) throw new Error('Invalid video request.');
+      const answer = await this.camera.startLive({ sessionId: id, offer: data.offer, viewer: text(data.email, 120) });
+      await this.replyCamera(this.cameraLive, 'sessionId', id, { status: 'answered', answer, error: '' });
+      console.log(`Remote camera: live view started for ${data.email}.`);
+    } catch (error) {
+      this.camera.endLive(id);
+      await this.replyCamera(this.cameraLive, 'sessionId', id, { status: 'failed', answer: '', error: text(error.message, 300) })
+        .catch((failure) => console.error('Unable to report the camera failure:', failure.message));
+    }
+  }
+
+  async handlePhoto(data) {
+    if (!this.camera || !data) return;
+    const id = data.requestId;
+    if (data.status !== 'requested' || typeof id !== 'string' || this.cameraHandled.has(id) || !this.fresh(data)) return;
+    this.cameraHandled.add(id);
+    try {
+      if (!(await this.isOwner(data.uid, data.email))) throw new Error('Only the office owner can use the camera.');
+      const image = await this.camera.photo({ viewer: text(data.email, 120) });
+      if (image.length > MAX_PHOTO) throw new Error('The photo is too large.');
+      await this.replyCamera(this.cameraPhoto, 'requestId', id, { status: 'ready', image, error: '' });
+      console.log(`Remote camera: photo taken for ${data.email}.`);
+    } catch (error) {
+      await this.replyCamera(this.cameraPhoto, 'requestId', id, { status: 'failed', image: '', error: text(error.message, 300) })
+        .catch((failure) => console.error('Unable to report the camera failure:', failure.message));
+    }
+  }
+
+  async endLiveDocument(sessionId) {
+    try {
+      await this.db.runTransaction(async (tx) => {
+        const current = (await tx.get(this.cameraLive)).data();
+        if (current?.sessionId !== sessionId || !['requested', 'answered'].includes(current.status)) return;
+        tx.update(this.cameraLive, { status: 'ended', updatedAt: serverTimestamp() });
+      });
+    } catch (error) {
+      console.error('Unable to end the camera session:', error.message);
+    }
+  }
+
+  listen(ref, handler, label) {
+    return ref.onSnapshot(
+      (snapshot) => { void handler(snapshot.data()).catch((error) => console.error(`${label} failed:`, error.message)); },
+      (error) => console.error(`${label} listener failed:`, error.message),
+    );
+  }
+
   async start() {
     this.unsubscribeEngine = this.engine.onChange(() => this.schedule());
+    if (this.externalSessions) this.sessionList = remoteSessions(await this.externalSessions.list().catch(() => []));
     this.publishing = true;
     try {
       await this.publish();
@@ -240,6 +488,24 @@ export class RemoteOffice {
       );
       this.sessionTimer = setInterval(() => { void this.keepAwake.refresh(); }, 2_000);
     }
+    this.unsubscribeCommands = this.commands.where('status', '==', 'queued').onSnapshot(
+      (snapshot) => {
+        for (const change of snapshot.docChanges()) {
+          if (change.type === 'removed') continue;
+          const processing = this.processCommand(change.doc.ref);
+          this.processing.add(processing);
+          void processing.finally(() => this.processing.delete(processing));
+        }
+      },
+      (error) => console.error('Remote command listener failed:', error.message),
+    );
+    if (this.camera) {
+      this.camera.onChange = () => this.schedule();
+      this.camera.onLiveEnd = (sessionId) => { void this.endLiveDocument(sessionId); };
+      this.unsubscribeLive = this.listen(this.cameraLive, (data) => this.handleLive(data), 'Remote camera');
+      this.unsubscribePhoto = this.listen(this.cameraPhoto, (data) => this.handlePhoto(data), 'Remote photo');
+    }
+    if (this.externalSessions) this.sessionsTimer = setInterval(() => { void this.refreshSessions(); }, 10_000);
     this.heartbeat = setInterval(() => this.schedule(), HEARTBEAT_MS);
   }
 
@@ -249,9 +515,20 @@ export class RemoteOffice {
     clearTimeout(this.shareTimer);
     clearInterval(this.heartbeat);
     clearInterval(this.sessionTimer);
+    clearInterval(this.sessionsTimer);
     this.unsubscribeEngine?.();
     this.unsubscribePrompts?.();
     this.unsubscribeSession?.();
+    this.unsubscribeCommands?.();
+    this.unsubscribeLive?.();
+    this.unsubscribePhoto?.();
+    if (this.camera) {
+      const live = this.camera.live?.id;
+      this.camera.onChange = null;
+      this.camera.onLiveEnd = null;
+      this.camera.endLive(live);
+      if (live) await this.endLiveDocument(live);
+    }
     await this.keepAwake?.stop();
     try {
       await this.writeQueue;

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1d2630"/><stop offset="1" stop-color="#0e1216"/></linearGradient>
+    <linearGradient id="roof" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4fd1a5"/><stop offset="1" stop-color="#3a8dde"/></linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <path d="M256 96 L416 188 L256 280 L96 188 Z" fill="url(#roof)"/>
+  <path d="M96 188 L256 280 L256 420 L96 328 Z" fill="#2a3642"/>
+  <path d="M416 188 L256 280 L256 420 L416 328 Z" fill="#334252"/>
+  <rect x="140" y="250" width="34" height="34" rx="6" fill="#ffd166" transform="skewY(30) translate(0 -80)"/>
+  <rect x="190" y="278" width="34" height="34" rx="6" fill="#ffd166" opacity=".55" transform="skewY(30) translate(0 -108)"/>
+  <rect x="290" y="250" width="34" height="34" rx="6" fill="#4fd1a5" transform="skewY(-30) translate(0 260)"/>
+  <rect x="340" y="222" width="34" height="34" rx="6" fill="#4fd1a5" opacity=".55" transform="skewY(-30) translate(0 288)"/>
+</svg>

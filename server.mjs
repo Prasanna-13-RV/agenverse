@@ -17,6 +17,9 @@ import { handleCabinApi } from './server/cabin-routes.mjs';
 import { createExternalSessions } from './server/external-sessions.mjs';
 import { discoverMcpServers } from './server/mcp-discovery.mjs';
 import { RemoteOffice } from './server/remote-office.mjs';
+import { CameraBridge } from './server/camera-bridge.mjs';
+import { windowsLock, windowsSleep } from './server/keep-awake.mjs';
+import { TelegramBot } from './server/telegram-bot.mjs';
 import { normalizeClaudeHook, PROVIDER_ADAPTERS } from './server/provider-adapters.mjs';
 import {
   checkClaudeCli,
@@ -31,6 +34,9 @@ const distPath = resolve(root, 'dist');
 const devMode = process.env.AGENVERSE_DEV === '1';
 const appRoutePaths = new Set(['/', '/index.html', '/settings.html', '/agents.html', '/skills.html', '/help.html', '/login.html', '/admin.html']);
 const host = '127.0.0.1';
+// Docker sets AGENVERSE_BIND_HOST=0.0.0.0 inside the container; compose still publishes it only on the host's loopback,
+// and requests must keep using http://127.0.0.1:<port> so the Host/Origin checks still apply.
+const bindHost = process.env.AGENVERSE_BIND_HOST || host;
 const port = Number(process.env.PORT || 4173);
 const localAuth = new LocalAuth({ host, port });
 const authMode = process.env.AGENVERSE_AUTH_MODE || 'local';
@@ -63,6 +69,47 @@ const cabinStore = await CabinStore.open();
 const cabinEngine = new CabinEngine({ cabinStore, createClient: (options) => new CopilotClient(options), getCatalog, stageRoot });
 await cabinEngine.init();
 let remoteOffice = null;
+const cameraBridge = new CameraBridge({ enabled: process.env.AGENVERSE_REMOTE_CAMERA === '1' });
+const laptopLock = process.platform === 'win32' && process.env.AGENVERSE_REMOTE_LOCK !== '0' ? windowsLock : null;
+let telegramBot = null;
+if (process.env.AGENVERSE_TELEGRAM_BOT_TOKEN) {
+  try {
+    telegramBot = new TelegramBot({
+      token: process.env.AGENVERSE_TELEGRAM_BOT_TOKEN,
+      chatId: process.env.AGENVERSE_TELEGRAM_CHAT_ID,
+      storePath: join(getAppDataDirectory(), 'telegram.json'),
+      onChange: () => remoteOffice?.schedule(),
+      office: {
+        snapshot: () => cabinEngine.snapshot(),
+        onChange: (listener) => cabinEngine.onChange(listener),
+        startPrompt: (cabinId, text) => cabinEngine.startMission(cabinId, text, [], 'mobile'),
+        decide: (id, decision) => cabinEngine.decideApproval(id, decision),
+        answer: (id, answer) => cabinEngine.answerQuestion(id, { answer }),
+        lock: () => {
+          if (!laptopLock) throw new Error('Locking is turned off on the laptop (AGENVERSE_REMOTE_LOCK=0) or not on Windows.');
+          return laptopLock();
+        },
+        awake: () => {
+          if (!remoteOffice) throw new Error('The phone relay is not connected. Sign in on the laptop first.');
+          return remoteOffice.setKeepAwake(true);
+        },
+        off: async () => {
+          if (remoteOffice?.keepAwakeOn()) return remoteOffice.setKeepAwake(false);
+          if (process.env.AGENVERSE_REMOTE_KEEP_AWAKE !== '1') throw new Error('Remote sleep is turned off on the laptop. Set AGENVERSE_REMOTE_KEEP_AWAKE=1.');
+          if (process.platform !== 'win32') throw new Error('Remote sleep is only supported on Windows.');
+          // Give Telegram time to deliver the reply before Windows sleeps.
+          setTimeout(() => { void windowsSleep().catch((error) => console.error('Telegram Off failed:', error.message)); }, 3_000);
+        },
+        photo: () => cameraBridge.photo({ viewer: 'Telegram' }),
+        status: () => ({ relay: Boolean(remoteOffice), power: remoteOffice?.keepAwake?.status || 'normal' }),
+      },
+    });
+    void telegramBot.launch();
+  } catch (error) {
+    console.error('Telegram bot could not start:', error.message);
+    telegramBot = null;
+  }
+}
 let remoteContext = null;
 let relayStarting = null;
 let relayTimer = null;
@@ -83,6 +130,11 @@ async function startRelay(context) {
     const office = new RemoteOffice({ db: new FirebaseClientDb(context.db), engine: cabinEngine, officeId,
       keepAwake: process.env.AGENVERSE_REMOTE_KEEP_AWAKE === '1',
       authorize: (uid, email) => firebaseAuth.authorized(context, uid, email),
+      isOwner: async (uid, email) => uid === firebaseAuth.adminUid && firebaseAuth.authorized(context, uid, email),
+      lock: laptopLock,
+      externalSessions,
+      camera: cameraBridge,
+      telegram: telegramBot,
       onFailure: () => {
         if (remoteOffice === office) {
           clearInterval(relayTimer);
@@ -133,7 +185,8 @@ const mimeTypes = new Map([
   ['.svg', 'image/svg+xml'],
   ['.woff', 'font/woff'],
   ['.woff2', 'font/woff2'],
-  ['.svg', 'image/svg+xml'],
+  ['.png', 'image/png'],
+  ['.webmanifest', 'application/manifest+json'],
 ]);
 
 function sendJson(response, status, value) {
@@ -209,6 +262,22 @@ async function handleApi(request, response, pathname) {
     if (!remoteOffice) throw new HttpError(503, 'Enable the Firebase remote office relay before sharing.');
     await remoteOffice.revokeShare();
     sendJson(response, 200, { revoked: true });
+    return;
+  }
+
+  if (pathname === '/api/remote/camera/stream' && request.method === 'GET') {
+    cameraBridge.attach(response);
+    return;
+  }
+  if (pathname === '/api/remote/camera/reply' && request.method === 'POST') {
+    const body = await readJsonBody(request, 1_500_000);
+    if (typeof body?.id !== 'string') throw new HttpError(400, 'Missing request ID.');
+    sendJson(response, 200, { accepted: cameraBridge.reply(body.id, body) });
+    return;
+  }
+  if (pathname === '/api/remote/camera/end' && request.method === 'POST') {
+    await readJsonBody(request);
+    sendJson(response, 200, { ended: cameraBridge.endLive(cameraBridge.live?.id) });
     return;
   }
 
@@ -492,6 +561,11 @@ async function handleRequest(request, response) {
     const timer = firebaseAuth ? setTimeout(() => response.end(), 60_000) : null;
     response.on('close', () => { openStreams.delete(response); clearTimeout(timer); });
   }
+  if (pathname === '/api/remote/camera/stream') {
+    // Closed on logout like other streams, but not recycled every minute so a live view is not cut off.
+    openStreams.add(response);
+    response.on('close', () => openStreams.delete(response));
+  }
   if (request.method === 'GET' && ['/status.json', '/api/status.json'].includes(pathname)) {
     sendJson(response, 200, activityStore.getStatus());
     return;
@@ -586,7 +660,7 @@ if (devMode) {
   });
 }
 
-server.listen(port, host, () => {
+server.listen(port, bindHost, () => {
   console.log(`AgenVerse Office running at http://${host}:${port}`);
   if (authMode === 'local') console.log(`AgenVerse local access code (keep private): ${localAuth.loginCode}`);
   else console.log('Firebase authentication is enabled for this local server.');
@@ -601,7 +675,8 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
   process.once(signal, () => {
     void (async () => {
       await stopRelay();
-      await Promise.all([cabinEngine.shutdown(), vite?.close()]);
+      await telegramBot?.notify('🔌 AgenVerse stopped on the laptop.');
+      await Promise.all([cabinEngine.shutdown(), vite?.close(), telegramBot?.stop()]);
     })().finally(() => process.exit(0));
   });
 }

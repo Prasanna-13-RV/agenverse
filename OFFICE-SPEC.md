@@ -28,6 +28,14 @@ AgenVerse is a local 3D office for running teams of AI agents. The unit is the *
 | `provider-service.mjs` | Copilot auth + model catalog (`getAuthStatus`, `listModels`), Claude CLI auth check, LibreChat check. |
 | `provider-adapters.mjs`, `activity-store.mjs`, `claude-hook-bridge.mjs` | Event normalisation and the append-only event log (used by `/status.json`, `/events`, `/sessions`, Claude hooks). Redaction helpers live here. |
 | `local-auth.mjs`, `firebase-auth.mjs`, `secret-store.mjs`, `json-store.mjs` | Local access-code and optional Firebase authentication, DPAPI-encrypted LibreChat key, atomic JSON writes. |
+| `remote-office.mjs` | Optional Firebase phone relay: publishes a compact, batched status snapshot and heartbeat, claims queued prompts and phone commands (lock, approve/reject, answer, owner-only Telegram link/unlink), and drives keep-awake and the camera bridge. |
+| `telegram-bot.mjs` | Optional Telegram companion bot (`AGENVERSE_TELEGRAM_BOT_TOKEN`). Long-polls the Bot API from the laptop, so no public URL is needed. Pairs one private chat through a one-time code whose SHA-256 hash comes from the phone app. Sends alerts only on changes (new approvals/questions, finished tasks) and handles `/status`, `/pending`, `/prompt`, `/lock`, `/awake`, `/off`, `/photo`, `/unlink`. See `docs/TELEGRAM.md`. |
+
+## Phone channels
+
+- **PWA** (`src/RemoteOffice.jsx`, built with `npm run build:remote`, hosted on Vercel): the full remote experience with the 3D office animated locally, Chat, Prompt, Laptop, Camera, Telegram and Settings. It has a four-tab bottom bar, a ☰ side menu for every section, a web manifest, icons and a shell-only service worker (`public/sw.js`). All data comes from Firestore listeners.
+- **Telegram** (`server/telegram-bot.mjs`): alerts and quick actions only. It talks to the local engine directly, not through Firestore.
+- **Docker** (`Dockerfile`, `docker-compose.yml`, `docs/DOCKER.md`): optional container for the backend, published on loopback only. Windows-only features (keep-awake, lock, sleep, DPAPI) stay off in the container.
 
 ## Optional Firebase authentication
 
