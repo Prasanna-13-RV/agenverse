@@ -76,10 +76,16 @@ function SignedInOffice({ user }) {
   const [accessError, setAccessError] = useState('');
   const [tab, setTab] = useState('office');
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuButton = useRef(null);
   const [installPrompt, setInstallPrompt] = useState(null);
   useEffect(() => {
     const capture = (event) => { event.preventDefault(); setInstallPrompt(event); };
-    const close = (event) => { if (event.key === 'Escape') setMenuOpen(false); };
+    const close = (event) => {
+      if (event.key === 'Escape') {
+        menuButton.current?.focus();
+        setMenuOpen(false);
+      }
+    };
     window.addEventListener('beforeinstallprompt', capture);
     window.addEventListener('keydown', close);
     return () => { window.removeEventListener('beforeinstallprompt', capture); window.removeEventListener('keydown', close); };
@@ -186,7 +192,8 @@ function SignedInOffice({ user }) {
   const selectedCabin = cabins.find((cabin) => cabin.id === cabinId);
   const tabs = [['office', '🏢', 'Office'], ['chat', '💬', 'Chat'], ['send', '✍️', 'Prompt'], ['laptop', '💻', 'Laptop']];
   const menu = [...tabs, ['camera', '📷', 'Camera'], ['telegram', '✈️', 'Telegram'], ['settings', '⚙️', 'Settings']];
-  const go = (key) => { setTab(key); setMenuOpen(false); window.scrollTo?.(0, 0); };
+  const closeMenu = () => { menuButton.current?.focus(); setMenuOpen(false); };
+  const go = (key) => { setTab(key); if (menuOpen) closeMenu(); window.scrollTo?.(0, 0); };
   const chatLog = selectedCabin?.chat || [];
   const totalChat = cabins.reduce((sum, cabin) => sum + (cabin.chat?.length ? cabin.chat[cabin.chat.length - 1].n : 0), 0);
   useEffect(() => { if (tab === 'chat') setSeenChat(totalChat); else if (totalChat < seenChat) setSeenChat(0); }, [tab, totalChat, seenChat]);
@@ -234,7 +241,7 @@ function SignedInOffice({ user }) {
 
   return <main className="remote-page" data-compact={settings.compact || undefined}>
     <header className="remote-header"><div className="brand-line">
-      <button type="button" className="menu-button" aria-label="Open menu" aria-expanded={menuOpen} aria-controls="side-menu" onClick={() => setMenuOpen(true)}><span /><span /><span />{(pendingItems.length + unread + accessRequests.length + waitingSessions) > 0 && <i className="menu-dot" />}</button>
+      <button ref={menuButton} type="button" className="menu-button" aria-label="Open menu" aria-expanded={menuOpen} aria-controls="side-menu" onClick={() => setMenuOpen(true)}><span /><span /><span />{(pendingItems.length + unread + accessRequests.length + waitingSessions) > 0 && <i className="menu-dot" />}</button>
       <strong>agenverse</strong><span className="pill" data-online={online || undefined}><i />{online ? 'Online' : 'Offline'}</span></div>
       {attention > 0 && <button className="pill pill-alert" type="button" aria-label={`${attention} need${attention === 1 ? 's' : ''} you — tap to answer`} onClick={showNeeds}>🔔 {attention} need{attention === 1 ? 's' : ''} you</button>}</header>
     <div className="remote-body">
@@ -308,10 +315,10 @@ function SignedInOffice({ user }) {
       </>}
     </div>
     <nav className="bottom-nav" aria-label="Main">{tabs.map(([key, icon, label]) => <button key={key} type="button" aria-current={tab === key ? 'page' : undefined} onClick={() => go(key)}><span aria-hidden="true">{icon}</span>{label}{badgeFor(key)}</button>)}</nav>
-    {menuOpen && <div className="menu-scrim" onClick={() => setMenuOpen(false)} />}
-    <aside id="side-menu" className="side-menu" data-open={menuOpen || undefined} aria-hidden={!menuOpen} aria-label="Menu" inert={!menuOpen}>
+    {menuOpen && <div className="menu-scrim" onClick={closeMenu} />}
+    <aside id="side-menu" className="side-menu" data-open={menuOpen || undefined} aria-label="Menu" inert={!menuOpen}>
       <div className="side-menu-head"><div><strong>agenverse</strong><p className="hint">{user.email}</p></div>
-        <button type="button" className="menu-close" aria-label="Close menu" onClick={() => setMenuOpen(false)}>✕</button></div>
+        <button type="button" className="menu-close" aria-label="Close menu" onClick={closeMenu}>✕</button></div>
       <nav aria-label="All sections">{menu.map(([key, icon, label]) => <button key={key} type="button" className="side-item" aria-current={tab === key ? 'page' : undefined} onClick={() => go(key)}>
         <span aria-hidden="true">{icon}</span>{label}
         {key === 'telegram' && <em className="side-tag" data-on={telegramState === 'paired' || undefined}>{telegramState === 'paired' ? 'On' : telegramState === 'ready' ? 'Connect' : telegramState === 'unreachable' ? 'Blocked' : telegramState === 'rejected' ? 'Error' : 'Setup'}</em>}
