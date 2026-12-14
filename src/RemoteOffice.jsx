@@ -78,6 +78,8 @@ function SignedInOffice({ user }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuButton = useRef(null);
   const [installPrompt, setInstallPrompt] = useState(null);
+
+  
   useEffect(() => {
     const capture = (event) => { event.preventDefault(); setInstallPrompt(event); };
     const close = (event) => {
