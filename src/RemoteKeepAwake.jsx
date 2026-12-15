@@ -68,7 +68,7 @@ export function RemoteKeepAwake({ db, officeId, instanceId, online, status }) {
     : { active: 'Staying awake', starting: 'Starting…', sleeping: 'Going to sleep', inactive: 'Normal power settings', error: 'Error', disabled: 'Disabled on the laptop' }[laptop] || 'Normal power settings';
   return <section>
     <h2>Keep laptop awake <span className="state-chip" data-state={active ? 'on' : 'off'}>{active ? 'On' : 'Off'}</span></h2>
-    <p className="hint">Stops the laptop from sleeping while agents work. Press Off when you are done.</p>
+    <p className="hint">Keeps the laptop and display on while the session is active. This uses more power; lock the laptop before leaving it unattended.</p>
     {active
       ? <button className="btn btn-danger btn-block" type="button" disabled={busy} onClick={off}>{confirming ? 'Tap again to lock and sleep the laptop' : '⏻ Off — lock and sleep laptop'}</button>
       : <button className="btn btn-primary btn-block" type="button" disabled={busy || !online || laptop === 'disabled'} onClick={start}>☀️ Keep laptop awake</button>}

@@ -70,7 +70,8 @@ export function windowsWakeRequest() {
   const script = `
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class AgenVerseWake { [DllImport("kernel32.dll", SetLastError=true)] public static extern uint SetThreadExecutionState(uint flags); }'
-if ([AgenVerseWake]::SetThreadExecutionState([uint32]2147483649) -eq 0) { throw 'Windows rejected the keep-awake request.' }
+# ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
+if ([AgenVerseWake]::SetThreadExecutionState([uint32]2147483651) -eq 0) { throw 'Windows rejected the keep-awake request.' }
 [Console]::Out.WriteLine('READY')
 [Console]::Out.Flush()
 try { [void][Console]::In.ReadLine() } finally { [void][AgenVerseWake]::SetThreadExecutionState([uint32]2147483648) }
