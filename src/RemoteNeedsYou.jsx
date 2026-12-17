@@ -14,7 +14,7 @@ function PendingItem({ item, cabin, send, online }) {
     catch (failure) { setError(failure.message); setBusy(''); }
   }
   return <article className="need-item" data-type={item.type} data-risk={item.risk || undefined}>
-    <p className="need-meta"><span className="swatch" style={{ background: cabin?.color }} />{cabin?.name || 'Cabin'} · {item.role || 'Agent'}
+    <p className="need-meta"><span className="swatch" style={{ background: cabin?.color }} />{cabin?.name || item.cabinName || 'Cabin'} · {item.role || 'Agent'}
       {item.type === 'approval' && item.risk && <b className="risk">{riskLabel[item.risk] || item.risk}</b>}</p>
     {item.type === 'approval' ? <>
       <h3>{item.title || 'Permission requested'}</h3>

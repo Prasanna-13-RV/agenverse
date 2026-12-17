@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { sendCommand } from './remote-commands.js';
+import { clientLabel } from './office-sessions.js';
 
-const stateLabel = { waiting: 'Waiting for you', working: 'Working', idle: 'Idle' };
+const stateLabel = { waiting: 'Waiting for you', working: 'Working', idle: 'Idle', closed: 'Closed' };
 
 export function RemoteLock({ db, officeId, user, online, available }) {
   const [confirming, setConfirming] = useState(false);
@@ -37,15 +38,15 @@ export function RemoteLock({ db, officeId, user, online, available }) {
   </section>;
 }
 
-// Copilot sessions running in VS Code or the Copilot CLI on the laptop.
+// Copilot sessions running in Android Studio, VS Code or the Copilot CLI on the laptop.
 export function RemoteSessions({ sessions }) {
   const waiting = sessions.filter((session) => session.state === 'waiting').length;
   return <section>
-    <h2>VS Code &amp; other sessions {waiting > 0 && <b className="pill pill-alert">{waiting} waiting</b>}</h2>
+    <h2>Android Studio, VS Code &amp; CLI sessions {waiting > 0 && <b className="pill pill-alert">{waiting} waiting</b>}</h2>
     {sessions.length === 0 && <p className="hint">No other Copilot sessions are running on the laptop.</p>}
     <ul className="session-list">{sessions.map((session) => <li key={session.id} data-state={session.state}>
-      <strong>{session.title}</strong><span>{session.client}</span><em>{stateLabel[session.state] || session.state}</em>
+      <strong>{session.folder || session.title}</strong><span>{clientLabel(session.client)}{session.folder ? ` · ${session.title}` : ''}</span><em>{stateLabel[session.state] || session.state}</em>
     </li>)}</ul>
-    <details className="how"><summary>Why can’t I approve these here?</summary><p>VS Code and the Copilot CLI only accept approvals on the laptop itself. Answer them there, or send the task to an AgenVerse cabin to approve it from this phone. Android Studio does not report its Copilot sessions, so they are not listed.</p></details>
+    <details className="how"><summary>What can I do with these from here?</summary><p>When a session is idle, send it a prompt from the Prompt tab or the Office tab. The laptop continues that conversation with its full history on a reviewed copy of the project folder, and you can approve its requests here. The app itself does not show that follow-up, and its own questions and approvals still have to be answered on the laptop.</p></details>
   </section>;
 }

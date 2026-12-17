@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api, formatTokens, MISSION_LABEL, shortModel, STATE_LABEL, timeAgo } from './api.js';
 import { useOfficeImages } from './office-images.js';
-import { ImageInput } from './OfficeCabins.jsx';
-import { clientLabel } from './office-sessions.js';
+import { ImageInput, SessionPrompt } from './OfficeCabins.jsx';
+import { clientLabel, externalCabins, externalCabinView, folderOf } from './office-sessions.js';
 import { Chat } from './OfficeChat.jsx';
 
 function Question({ item, cabin, focusAgent, toast }) {
@@ -49,12 +49,15 @@ function Inbox({ state, focusAgent, toast }) {
   return <div id="view-inbox">
     {state.approvals.length > 0 && <div className="approve-bar"><span><strong>{state.approvals.length} approval{state.approvals.length === 1 ? '' : 's'} waiting</strong><small className="activity"> {Object.entries(counts).map(([risk, count]) => `${count} ${risk}`).join(', ')}</small></span><span className="row"><button className="btn btn-primary btn-small" type="button" onClick={() => decideAll('approve')}>Approve all</button><button className="btn btn-danger btn-small" type="button" onClick={() => decideAll('reject')}>Reject all</button><button className="btn btn-small" type="button" title="Approve MCP calls automatically from now on" onClick={auto}>Auto mode</button></span></div>}
     {!items.length && <div className="empty">Nothing needs you right now. Questions and approval requests from any agent will appear here.</div>}
-    {items.map((item) => item.type === 'q' ? <Question key={`q-${item.id}`} item={item} cabin={state.cabins.find((cabin) => cabin.id === item.cabinId)} focusAgent={focusAgent} toast={toast} /> : <Approval key={`a-${item.id}`} item={item} cabin={state.cabins.find((cabin) => cabin.id === item.cabinId)} focusAgent={focusAgent} />)}
+    {items.map((item) => { const cabin = state.cabins.find((entry) => entry.id === item.cabinId) || (item.cabinName ? { name: item.cabinName } : null); return item.type === 'q' ? <Question key={`q-${item.id}`} item={item} cabin={cabin} focusAgent={focusAgent} toast={toast} /> : <Approval key={`a-${item.id}`} item={item} cabin={cabin} focusAgent={focusAgent} />; })}
   </div>;
 }
 
+// Session follow-ups look like cabins to the Live and Agent views.
+const taskCabins = (state) => (state.sessionTasks || []).map((task) => ({ ...task, id: task.cabinId, color: '#7cb36b' }));
+
 function Live({ state, selectedAgent, focusAgent }) {
-  const active = state.cabins.filter((cabin) => cabin.missionId);
+  const active = [...state.cabins.filter((cabin) => cabin.missionId), ...taskCabins(state)];
   if (!active.length) return <div id="view-live"><div className="empty">No cabin has a task yet. Press C to give one some work.</div></div>;
   return <div id="view-live">{active.map((cabin) => <section key={cabin.id} className="live-cabin" style={{ '--accent': cabin.color }}><header><span className="dot" data-state={cabin.status} /><strong>{cabin.name}</strong><span className="chip">{MISSION_LABEL[cabin.status] || cabin.status}</span></header>
     {cabin.agents.map((agent) => <button key={agent.id} className="agent-row" type="button" data-state={agent.state} style={{ '--depth': agent.depth }} aria-current={String(agent.id === selectedAgent)} onClick={() => focusAgent(agent.id)}><span className="dot" /><span><span className="top"><strong>{agent.role}</strong><span className="chip">{shortModel(agent.model)}</span><span className="chip">{STATE_LABEL[agent.state] || agent.state}</span></span><span className="activity">{agent.activity || (agent.state === 'done' ? (agent.result || 'Finished.').slice(0, 140) : agent.error || STATE_LABEL[agent.state])}</span></span></button>)}</section>)}
@@ -62,7 +65,7 @@ function Live({ state, selectedAgent, focusAgent }) {
 }
 
 function Agent({ state, selectedAgent, focusAgent, showLogs, toast, stopMission }) {
-  const foundCabin = state.cabins.find((cabin) => cabin.agents.some((agent) => agent.id === selectedAgent));
+  const foundCabin = [...state.cabins, ...taskCabins(state)].find((cabin) => cabin.agents.some((agent) => agent.id === selectedAgent));
   const agent = foundCabin?.agents.find((entry) => entry.id === selectedAgent);
   const [text, setText] = useState('');
   const [note, setNote] = useState('');
@@ -73,13 +76,14 @@ function Agent({ state, selectedAgent, focusAgent, showLogs, toast, stopMission 
   if (!agent) return <div id="view-agent"><div className="empty">Click an agent in the office or in the Live list to see what it is doing.</div></div>;
   const cabin = foundCabin;
   const running = ['starting', 'running'].includes(cabin.status);
-  const canContinue = !running && (agent.resumable || agent.isChief) && !cabin.changes && Boolean(cabin.missionId);
+  // A finished follow-up to another app's session is continued by sending that session a new prompt (from its card).
+  const canContinue = !running && !cabin.external && (agent.resumable || agent.isChief) && !cabin.changes && Boolean(cabin.missionId);
   const canMessage = running && ['working', 'waiting'].includes(agent.state);
   const submit = async (event) => {
     event.preventDefault(); if (!text.trim() || pending) return;
     setPending(true);
     try {
-      const url = agent.isChief ? `/api/cabins/${encodeURIComponent(cabin.id)}/command` : `/api/missions/${encodeURIComponent(cabin.missionId)}/agents/${encodeURIComponent(agent.id)}/${canContinue ? 'continue' : 'message'}`;
+      const url = agent.isChief && !cabin.external ? `/api/cabins/${encodeURIComponent(cabin.id)}/command` : `/api/missions/${encodeURIComponent(cabin.missionId)}/agents/${encodeURIComponent(agent.id)}/${canContinue ? 'continue' : 'message'}`;
       await api(url, { method: 'POST', body: { message: text, images: tray.images } });
       setText(''); tray.clear(); setNote(canContinue ? 'Continuing the same task with your command…' : 'Sent. The Chief will apply it to the same task on its next step.');
     } catch (error) { setNote(error.message); } finally { setPending(false); }
@@ -94,7 +98,7 @@ function Agent({ state, selectedAgent, focusAgent, showLogs, toast, stopMission 
     {agent.error && <div className="notice" data-tone="error">{agent.error}</div>}{agent.result && <div><div className="eyebrow" style={{ margin: '8px 0 4px' }}>Result</div><div className="result-box">{agent.result}</div></div>}
     <div className="row" style={{ display: 'flex', gap: 8, marginTop: 12 }}><button className="btn btn-small" type="button" onClick={() => focusAgent(agent.id)}>Zoom to agent</button><button className="btn btn-small" type="button" onClick={() => showLogs(cabin.missionId, agent.id)}>View its log</button>{cabin.missionId && <button className="btn btn-small btn-danger" type="button" onClick={remove}>Delete agent</button>}{running && <button className="btn btn-small btn-danger" type="button" onClick={() => stopMission(cabin)}>Stop this cabin&apos;s task</button>}</div>
     {(canMessage || canContinue) ? <form className="message-box" ref={form} onSubmit={submit}><div className="eyebrow">{canContinue ? 'Continue this agent’s session' : 'Message this agent'}</div><ImageInput tray={tray} text={text} setText={setText} label="Message to the agent" placeholder={canContinue ? 'Ask a follow-up. The agent resumes with everything it did before, in the same cabin. Paste or drop screenshots here.' : 'Tell this agent something while it works… Paste or drop screenshots here.'} onSubmitKey={() => form.current?.requestSubmit()} /><div className="row"><button className="btn btn-primary btn-small" type="submit" disabled={pending}>{canContinue ? 'Continue' : 'Send now'}</button></div><small className="activity" role="status">{tray.message || note}</small></form>
-      : <p className="activity" style={{ marginTop: 12 }}>{running ? 'This agent has finished its part.' : cabin.changes ? 'Apply or discard the pending changes first, then you can continue this agent’s session.' : 'This task has ended and this agent has no saved session to continue. Start a new task.'}</p>}
+      : <p className="activity" style={{ marginTop: 12 }}>{running ? 'This agent has finished its part.' : cabin.changes ? 'Apply or discard the pending changes first, then you can continue this agent’s session.' : cabin.external ? `To keep going, send the ${cabin.app} session a new prompt from its card in the Cabins panel.` : 'This task has ended and this agent has no saved session to continue. Start a new task.'}</p>}
   </div>;
 }
 
@@ -150,7 +154,8 @@ function Logs({ state, selectedCabin, target, scroller, active }) {
     <p className="activity">{summary || (data && `${entries.length} of ${data.log.length} entries · ${data.status}`)}</p><ol className="log-list">{data && !entries.length && <li className="empty">Nothing to show for these filters yet.</li>}{entries.map((entry) => { const head = <span className="log-head"><time dateTime={entry.t}>{new Date(entry.t).toLocaleTimeString([], { hour12: false })}</time><span className="log-icon" aria-hidden="true">{ICON[entry.kind] || '•'}</span>{entry.role && <b>{entry.role}</b>}<span className="log-text">{entry.text}</span></span>; return <li key={entry.n} className="log-entry" data-kind={entry.kind}>{entry.detail ? <details open={expanded.has(entry.n)} onToggle={(event) => { const isOpen = event.currentTarget.open; if (isOpen !== expanded.has(entry.n)) setExpanded((old) => { const next = new Set(old); if (isOpen) next.add(entry.n); else next.delete(entry.n); return next; }); }}><summary>{head}</summary><pre className="detail">{entry.detail}</pre></details> : head}</li>; })}</ol></div>;
 }
 
-function Sessions({ sessions, error, expandedId }) {
+function Sessions({ state, sessions, error, expandedId, toast }) {
+  const views = new Map(externalCabins(sessions, state.sessionTasks).map(externalCabinView).map((view) => [view.session.id, view]));
   const [expanded, setExpanded] = useState({});
   const [recent, setRecent] = useState({});
   const expandedRef = useRef(expanded);
@@ -163,9 +168,12 @@ function Sessions({ sessions, error, expandedId }) {
   useEffect(() => { if (expandedId) { setExpanded((v) => ({ ...v, [expandedId.id]: true })); void load(expandedId.id); cards.current.get(expandedId.id)?.scrollIntoView({ block: 'nearest' }); } }, [expandedId]);
   useEffect(() => { for (const session of sessions) if (expandedRef.current[session.id]) void load(session.id); }, [sessions]);
   const icons = { user: '👤', message: '💬', tool: '⚙', approval: '🛡', status: '•' };
-  return <div className="external"><p className="activity">Copilot sessions that are open in other apps on this computer. Read-only: answer their questions in the app that owns them.</p><div className="ext-list">{error ? <div className="notice" data-tone="error">{error}</div> : !sessions.length ? <div className="empty">No other Copilot sessions are open right now.</div> : sessions.map((session) => <details key={session.id} ref={(node) => { if (node) cards.current.set(session.id, node); else cards.current.delete(session.id); }} className="ext-card" data-state={session.state} data-id={session.id} open={Boolean(expanded[session.id])} onToggle={(event) => { const open = event.currentTarget.open; if (open !== Boolean(expanded[session.id])) { setExpanded((v) => ({ ...v, [session.id]: open })); if (open) void load(session.id); } }}>
-    <summary><span className="top"><span className="dot" data-state={session.state} /><strong>{clientLabel(session.client)}</strong><span className="chip" data-state={session.state}>{{ working: 'Working', waiting: 'Needs you there', idle: 'Idle' }[session.state] || session.state}</span></span><span className="ext-title">{session.title}</span><small className="activity">{session.cwd ? `${session.cwd} · ` : ''}{timeAgo(session.updatedAt)}{session.lastActivity ? ` · ${session.lastActivity}` : ''}</small></summary><ul className="timeline ext-recent">{(recent[session.id] || [{ text: 'Loading…' }]).map((entry, index) => <li key={index}>{entry.t && <time dateTime={entry.t}>{new Date(entry.t).toLocaleTimeString([], { hour12: false })}</time>} {icons[entry.kind] || '•'} {entry.text}</li>)}</ul>
-  </details>)}</div></div>;
+  return <div className="external"><p className="activity">Copilot sessions open in Android Studio, VS Code or the Copilot CLI on this laptop. Answer their questions in the app itself. When a session is idle you can send it a prompt: AgenVerse continues the conversation on a reviewed copy of its folder.</p><div className="ext-list">{error ? <div className="notice" data-tone="error">{error}</div> : !sessions.length ? <div className="empty">No other Copilot sessions are open right now.</div> : sessions.map((session) => { const view = views.get(session.id); const task = view?.task; return <details key={session.id} ref={(node) => { if (node) cards.current.set(session.id, node); else cards.current.delete(session.id); }} className="ext-card" data-state={session.state} data-id={session.id} open={Boolean(expanded[session.id])} onToggle={(event) => { const open = event.currentTarget.open; if (open !== Boolean(expanded[session.id])) { setExpanded((v) => ({ ...v, [session.id]: open })); if (open) void load(session.id); } }}>
+    <summary><span className="top"><span className="dot" data-state={session.state} /><strong title={session.cwd}>{folderOf(session)}</strong><span className="chip">{clientLabel(session.client)}</span><span className="chip" data-state={session.state}>{{ working: 'Working', waiting: 'Needs you there', idle: 'Idle' }[session.state] || session.state}</span></span><span className="ext-title">{session.title}</span><small className="activity">{timeAgo(session.updatedAt)}{session.lastActivity ? ` · ${session.lastActivity}` : ''}{task ? ` · AgenVerse follow-up: ${MISSION_LABEL[task.status] || task.status}` : ''}</small></summary>
+    {session.cwd && <p className="activity ext-path">{session.cwd}</p>}
+    {view?.promptable ? <SessionPrompt view={view} toast={toast} /> : session.state === 'idle' && task && (['starting', 'running'].includes(task.status) || task.changes > 0) && <p className="activity">AgenVerse is already working on this session{task.changes ? ' and its changes wait for your review' : ''}.</p>}
+    <ul className="timeline ext-recent">{(recent[session.id] || [{ text: 'Loading…' }]).map((entry, index) => <li key={index}>{entry.t && <time dateTime={entry.t}>{new Date(entry.t).toLocaleTimeString([], { hour12: false })}</time>} {icons[entry.kind] || '•'} {entry.text}</li>)}</ul>
+  </details>; })}</div></div>;
 }
 
 export function SideContent({ tab, state, selectedAgent, selectedCabin, focusAgent, showLogs, toast, stopMission, logTarget, sessions, sessionError, expandedSession, scroller }) {
@@ -175,6 +183,6 @@ export function SideContent({ tab, state, selectedAgent, selectedCabin, focusAge
     <div hidden={tab !== 'agent'}><Agent state={state} selectedAgent={selectedAgent} focusAgent={focusAgent} showLogs={showLogs} toast={toast} stopMission={stopMission} /></div>
     <div hidden={tab !== 'chat'}><Chat state={state} selectedCabin={selectedCabin} scroller={scroller} active={tab === 'chat'} /></div>
     <div hidden={tab !== 'logs'}><Logs state={state} selectedCabin={selectedCabin} target={logTarget} scroller={scroller} active={tab === 'logs'} /></div>
-    <div hidden={tab !== 'sessions'}><Sessions sessions={sessions} error={sessionError} expandedId={expandedSession} /></div>
+    <div hidden={tab !== 'sessions'}><Sessions state={state} sessions={sessions} error={sessionError} expandedId={expandedSession} toast={toast} /></div>
   </>;
 }

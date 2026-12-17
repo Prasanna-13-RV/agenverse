@@ -108,6 +108,7 @@ export class CabinStore {
     store.cabins = saved.cabins;
     store.skills = saved.skills || [];
     store.defaultChiefModel = saved.defaultChiefModel || null;
+    store.sessionCommands = saved.sessionCommands === true;
     if (!store.cabins.length) {
       store.cabins = [defaultCabin(0)];
       store.cabins[0].chiefModel = store.defaultChiefModel;
@@ -120,11 +121,12 @@ export class CabinStore {
     this.cabins = [];
     this.skills = [];
     this.defaultChiefModel = null;
+    this.sessionCommands = false;
     this.queue = Promise.resolve();
   }
 
   #save() {
-    const snapshot = structuredClone({ version: 1, cabins: this.cabins, skills: this.skills, defaultChiefModel: this.defaultChiefModel });
+    const snapshot = structuredClone({ version: 1, cabins: this.cabins, skills: this.skills, defaultChiefModel: this.defaultChiefModel, sessionCommands: this.sessionCommands });
     this.queue = this.queue.then(() => writeJsonFile(FILE, snapshot));
     return this.queue;
   }
@@ -183,6 +185,18 @@ export class CabinStore {
     this.defaultChiefModel = model === null ? null : cleanText(model, 'Default Chief model', 120);
     await this.#save();
     return this.defaultChiefModel;
+  }
+
+  // Whether follow-ups sent to Android Studio / VS Code / CLI sessions may run commands. Each command still asks.
+  getSessionCommands() {
+    return this.sessionCommands === true;
+  }
+
+  async setSessionCommands(enabled) {
+    if (typeof enabled !== 'boolean') throw inputError('Choose on or off for session commands.');
+    this.sessionCommands = enabled;
+    await this.#save();
+    return this.sessionCommands;
   }
 
   listSkills() {

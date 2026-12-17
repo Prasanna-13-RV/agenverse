@@ -40,7 +40,7 @@ export async function sendCommand({ db, officeId, user, action, targetId = '', t
     });
   });
   return waitFor(ref, (data) => {
-    if (data?.status === 'done') return { done: true };
+    if (data?.status === 'done') return { done: true, value: data.error || '' }; // a note, e.g. files that conflicted
     if (data?.status === 'rejected') return { error: data.error || 'The laptop did not accept the request (it may have expired).' };
     return null;
   }, 30_000, 'The laptop did not confirm in time. Check it before retrying.');

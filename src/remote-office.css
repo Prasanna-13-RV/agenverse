@@ -159,4 +159,41 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
 .perk-list li { display: flex; gap: 10px; align-items: flex-start; }
 .perk-list li > span { font-size: 20px; }
 .perk-list p { margin: 2px 0 0; }
-@media (prefers-reduced-motion: reduce) { .side-menu, .menu-scrim { transition: none; animation: none; } }
+@media (prefers-reduced-motion: reduce) { .side-menu, .menu-scrim { transition: none; animation: none; } }/* Task reports and laptop app sessions */
+.remote-report { display: grid; gap: 6px; padding: 10px; border: 1px solid rgba(159, 198, 176, .45); border-radius: 12px; background: rgba(159, 198, 176, .08); }
+.remote-report[data-status="review"] { border-color: rgba(167, 159, 214, .55); background: rgba(167, 159, 214, .1); }
+.remote-report[data-status="failed"] { border-color: rgba(226, 123, 114, .5); background: rgba(226, 123, 114, .08); }
+.remote-report p { margin: 0; font-size: 14px; }
+.remote-report-head { font-weight: 800; }
+.remote-report-attention { color: var(--waiting) !important; font-size: 13px !important; }
+.remote-report .fact { flex: none; padding: 2px 9px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.report-text { display: grid; gap: 6px; margin-top: 6px; color: var(--text); font-size: 14px; }
+.report-text h4 { margin: 6px 0 0; color: var(--brass-strong); font-size: 12px; letter-spacing: .06em; text-transform: uppercase; }
+.report-text p { margin: 0; }
+.report-text ul { margin: 0; padding-left: 18px; }
+.report-text code { overflow-wrap: anywhere; }
+.session-row .cabin-pick { cursor: default; }
+.session-row .hint { margin: 0; overflow-wrap: anywhere; }
+.session-row .btn { align-self: flex-start; }
+.cabin-pick .status[data-status="waiting"] { color: var(--waiting); }
+.cabin-pick .status[data-status="review"] { color: var(--review); }
+.cabin-pick .status[data-status="failed"] { color: var(--failed); }
+/* Phone review of staged changes */
+.remote-changes { display: grid; gap: 8px; padding: 10px; border: 1px solid rgba(167, 159, 214, .55); border-radius: 12px; background: rgba(167, 159, 214, .08); }
+.remote-changes p { margin: 0; }
+.change-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.change-list li { display: grid; gap: 4px; padding: 6px 0; border-top: 1px solid var(--line); }
+.change-pick { display: flex; align-items: center; gap: 8px; min-height: 36px; }
+.change-pick input { width: 20px; height: 20px; flex: none; }
+.change-status { flex: none; padding: 1px 6px; border-radius: 6px; font-size: 10px; text-transform: uppercase; background: rgba(232, 179, 79, .2); color: #f5deb0; }
+.change-status[data-kind="added"] { background: rgba(121, 191, 131, .2); color: #cfe9d3; }
+.change-status[data-kind="deleted"] { background: rgba(226, 123, 114, .2); color: #ffc9c3; }
+.change-path { min-width: 0; font: 12px ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+.change-list details summary { color: var(--muted); font-size: 13px; cursor: pointer; }
+.change-diff { max-height: 320px; margin: 6px 0 0; padding: 8px 0; overflow: auto; border-radius: 8px; background: #0f1417; font: 11px/1.45 ui-monospace, Consolas, monospace; white-space: pre; }
+.change-diff span { display: block; padding: 0 8px; }
+.change-diff .add { background: rgba(121, 191, 131, .14); color: #d3ecd7; }
+.change-diff .del { background: rgba(226, 123, 114, .14); color: #ffd2cd; }
+.change-diff .hunk { color: #9fb6e8; }
+.remote-changes .row { display: flex; gap: 8px; }
+.remote-changes .row .btn { flex: 1; min-width: 0; min-height: 44px; white-space: normal; }

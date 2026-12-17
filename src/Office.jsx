@@ -4,7 +4,9 @@ import { createNotifier } from './notify.js';
 import { CabinList, TaskDock, busy } from './OfficeCabins.jsx';
 import { SideContent } from './OfficeSide.jsx';
 import { Review } from './OfficeReview.jsx';
+import { ReportModal } from './MissionReport.jsx';
 import { externalCabins } from './office-sessions.js';
+import { reportOutcome } from './report-text.js';
 import { AdminLink } from './AdminLink.jsx';
 import { ShareOffice } from './ShareOffice.jsx';
 import { CameraRelay } from './CameraRelay.jsx';
@@ -22,6 +24,7 @@ export function OfficePage() {
   const [wide, setWide] = useState(false);
   const [dock, setDock] = useState(null);
   const [review, setReview] = useState(null);
+  const [report, setReport] = useState(null);
   const [logTarget, setLogTarget] = useState(null);
   const [expandedSession, setExpandedSession] = useState(null);
   const [notice, setNotice] = useState(null);
@@ -54,7 +57,7 @@ export function OfficePage() {
     else { setSelectedAgent(id); setTab('agent'); }
   }, [showActivity]);
   const showLive = useCallback(() => { showActivity(); setTab('live'); }, [showActivity]);
-  const showSessions = useCallback(() => { showActivity(); setTab('sessions'); }, [showActivity]);
+  const showSessions = useCallback((id) => { showActivity(); setTab('sessions'); if (typeof id === 'string') setExpandedSession({ id }); }, [showActivity]);
   const showLogs = useCallback((missionId, agentId) => { showActivity(); setLogTarget({ missionId, agentId }); setTab('logs'); }, [showActivity]);
   const openDock = useCallback((id) => {
     const snapshot = latest.current;
@@ -66,7 +69,7 @@ export function OfficePage() {
     try { await api(`/api/missions/${encodeURIComponent(cabin.missionId)}/stop`, { method: 'POST', body: {} }); toast('Stopping…'); }
     catch (error) { toast(error.message, 'error'); }
   }, [toast]);
-  latest.current = { state, selectedCabin, selectedAgent, dock, review, leftOpen, rightOpen, focusAgent, focusCabin, openDock, showCabins, showActivity, showSessions };
+  latest.current = { state, selectedCabin, selectedAgent, dock, review: review || report, leftOpen, rightOpen, focusAgent, focusCabin, openDock, showCabins, showActivity, showSessions };
 
   useEffect(() => {
     const query = window.matchMedia('(max-width: 900px)');
@@ -107,12 +110,17 @@ export function OfficePage() {
   }, []);
   useEffect(() => {
     if (state === initialState.current || !notifier.current) return;
-    notifier.current.update(state, (item) => state.cabins.find((cabin) => cabin.id === item.cabinId)?.name || 'Cabin');
-    for (const cabin of state.cabins) {
+    notifier.current.update(state, (item) => state.cabins.find((cabin) => cabin.id === item.cabinId)?.name || item.cabinName || 'Cabin');
+    const all = [...state.cabins, ...(state.sessionTasks || []).map((task) => ({ ...task, id: task.cabinId }))];
+    for (const cabin of all) {
       const before = previous.current.get(cabin.id);
-      if (before && before !== cabin.status && ['starting', 'running'].includes(before) && ['review', 'completed', 'failed'].includes(cabin.status)) notifier.current.finished(cabin, cabin.status);
+      if (before && before !== cabin.status && ['starting', 'running'].includes(before) && ['review', 'completed', 'failed'].includes(cabin.status)) {
+        const outcome = reportOutcome(cabin.summary);
+        notifier.current.finished({ ...cabin, summary: outcome || cabin.summary }, cabin.status);
+        toast(`${cabin.name}: ${cabin.status === 'failed' ? 'the task failed' : 'finished'}${outcome ? ` — ${outcome.slice(0, 120)}` : ''}. Open its report in the Cabins panel.`, cabin.status === 'failed' ? 'error' : 'info');
+      }
     }
-    previous.current = new Map(state.cabins.map((cabin) => [cabin.id, cabin.status]));
+    previous.current = new Map(all.map((cabin) => [cabin.id, cabin.status]));
   }, [state]);
   useEffect(() => { if (connection === 'offline') toast('Lost contact with the AgenVerse server. Retrying…', 'error'); }, [connection, toast]);
   useEffect(() => {
@@ -134,7 +142,7 @@ export function OfficePage() {
   }, []);
   useEffect(() => { scene.current?.update(state, sessions); }, [state, sessions, sceneReady]);
   useEffect(() => {
-    if (selectedCabin && !state.cabins.some((cabin) => cabin.id === selectedCabin) && !externalCabins(sessions).some((cabin) => cabin.id === selectedCabin)) setSelectedCabin(null);
+    if (selectedCabin && !state.cabins.some((cabin) => cabin.id === selectedCabin) && !externalCabins(sessions, state.sessionTasks).some((cabin) => cabin.id === selectedCabin)) setSelectedCabin(null);
   }, [state, sessions, selectedCabin]);
   useEffect(() => {
     const handler = (event) => {
@@ -156,9 +164,11 @@ export function OfficePage() {
   }, []);
 
   const count = state.questions.length + state.approvals.length;
-  const working = state.cabins.filter((cabin) => ['starting', 'running'].includes(cabin.status)).length;
-  const reviews = state.cabins.filter((cabin) => cabin.changes > 0).length;
-  const sessionCount = sessions.filter((session) => session.state === 'working' || session.state === 'waiting').length;
+  const tasks = state.sessionTasks || [];
+  const working = state.cabins.filter((cabin) => ['starting', 'running'].includes(cabin.status)).length + tasks.filter((task) => ['starting', 'running'].includes(task.status)).length;
+  const reviews = state.cabins.filter((cabin) => cabin.changes > 0).length + tasks.filter((task) => task.changes > 0).length;
+  const sessionCount = sessions.filter((session) => session.state === 'working' || session.state === 'waiting').length
+    + (state.sessionTasks || []).filter((task) => ['starting', 'running'].includes(task.status)).length;
   const pins = new Map();
   for (const item of state.questions) { const entry = pins.get(item.agentId) || { q: 0, a: 0 }; entry.q++; pins.set(item.agentId, entry); }
   for (const item of state.approvals) { const entry = pins.get(item.agentId) || { q: 0, a: 0 }; entry.a++; pins.set(item.agentId, entry); }
@@ -180,7 +190,7 @@ export function OfficePage() {
       <nav className="top-actions" aria-label="Main"><button className="btn btn-primary" id="btn-new-task" type="button" aria-label="New task" onClick={() => openDock()}>＋ <span className="label">New task</span> <kbd>C</kbd></button><button className="btn" id="btn-notify" type="button" aria-label="Toggle alerts" data-state={notifyState} aria-pressed={notifyState === 'on'} title={notifyState === 'on' ? 'Desktop notifications are on. Click to turn off.' : notifyState === 'blocked' ? 'Notifications are blocked for this site in your browser settings.' : notifyState === 'unsupported' ? 'This browser does not support desktop notifications.' : 'Get a desktop notification when an agent needs you.'} onClick={toggleNotify}>🔔 <span className="label">Alerts {notifyState === 'on' ? 'on' : 'off'}</span></button>
         <button className="btn" id="btn-inbox" type="button" aria-controls="side-panel" onClick={() => { showActivity(); setTab('inbox'); }}>Inbox <span className="count" id="inbox-count" hidden={!count}>{count}</span></button><a className="btn" href="/agents.html">Agents</a><a className="btn" href="/skills.html">Skills</a><a className="btn" href="/settings.html">Settings</a><a className="btn" href="/help.html">Help</a><ShareOffice /><AdminLink /><button className="btn btn-icon" id="btn-fit" type="button" title="Show all cabins (F)" aria-label="Show all cabins" onClick={() => scene.current?.office.fitAll()}>⤢</button></nav>
     </header>
-    <aside className={`panel panel-left${leftOpen ? '' : ' collapsed'}`} id="cabin-panel" aria-label="Cabins"><div className="panel-head"><h2>Cabins</h2><span><button className="btn btn-small" id="btn-add-cabin" type="button" title="Add a cabin" disabled={adding} onClick={addCabin}>＋ Cabin</button><button className="btn btn-small btn-icon" id="btn-hide-left" type="button" aria-label="Hide cabins panel" title="Hide (L)" onClick={() => setLeftOpen(false)}>‹</button></span></div><div className="panel-body" id="cabin-list"><CabinList state={state} sessions={sessions} selected={selectedCabin} focusCabin={focusCabin} focusAgent={focusAgent} openDock={openDock} openReview={setReview} showSessions={showSessions} toast={toast} /></div></aside>
+    <aside className={`panel panel-left${leftOpen ? '' : ' collapsed'}`} id="cabin-panel" aria-label="Cabins"><div className="panel-head"><h2>Cabins</h2><span><button className="btn btn-small" id="btn-add-cabin" type="button" title="Add a cabin" disabled={adding} onClick={addCabin}>＋ Cabin</button><button className="btn btn-small btn-icon" id="btn-hide-left" type="button" aria-label="Hide cabins panel" title="Hide (L)" onClick={() => setLeftOpen(false)}>‹</button></span></div><div className="panel-body" id="cabin-list"><CabinList state={state} sessions={sessions} selected={selectedCabin} focusCabin={focusCabin} focusAgent={focusAgent} openDock={openDock} openReview={setReview} openReport={setReport} showSessions={showSessions} toast={toast} /></div></aside>
     <button className={`btn btn-small panel-handle left${leftOpen ? '' : ' show'}`} id="btn-show-left" type="button" aria-label="Show cabins panel" onClick={showCabins}>› Cabins</button>
     <aside className={`panel panel-right${rightOpen ? '' : ' collapsed'}`} id="side-panel" aria-label="Activity"><div className="tabs" role="tablist">{[['inbox', 'Inbox'], ['live', 'Live'], ['chat', 'Chat'], ['agent', 'Agent'], ['logs', 'Logs'], ['sessions', 'Sessions']].map(([key, label]) => <button key={key} className="tab" role="tab" id={`tab-${key}`} data-tab={key} aria-selected={tab === key} type="button" title={key === 'inbox' ? 'Questions and approvals that need you' : key === 'sessions' ? 'Copilot sessions open in other apps (VS Code, Android Studio, CLI)' : undefined} onClick={() => setTab(key)}>{label}{key === 'inbox' && <span className="count" id="tab-inbox-count" hidden={!count}>{count}</span>}{key === 'sessions' && <span className="count" id="tab-sessions-count" hidden={!sessionCount}>{sessionCount}</span>}</button>)}<span style={{ flex: 1 }} />{!compact && <button className="btn btn-small btn-icon" id="btn-wide" type="button" aria-pressed={wide} aria-label="Make the activity panel wider" title="Wider panel" onClick={() => setWide(!wide)}>↔</button>}<button className="btn btn-small btn-icon" id="btn-hide-right" type="button" aria-label="Hide activity panel" title="Hide (I)" onClick={() => setRightOpen(false)}>›</button></div>
       <div className="panel-body" id="side-body" ref={scroller} role="tabpanel"><SideContent tab={tab} state={state} selectedAgent={selectedAgent} selectedCabin={selectedCabin} focusAgent={focusAgent} showLogs={showLogs} toast={toast} stopMission={stopMission} logTarget={logTarget} sessions={sessions} sessionError={sessionError} expandedSession={expandedSession} scroller={scroller} /></div></aside>
@@ -188,6 +198,7 @@ export function OfficePage() {
     <div className="pins" id="pins">{[...pins].map(([id, counts]) => { const label = [counts.q ? `? ${counts.q}` : null, counts.a ? `Approve ${counts.a}` : null].filter(Boolean).join(' · '); return <button key={id} ref={(node) => { if (node) pinNodes.current.set(id, node); else pinNodes.current.delete(id); }} className="pin" type="button" style={{ display: 'none' }} aria-label={`An agent needs you: ${label}. Click to answer.`} onClick={() => { focusAgent(id); setTab('inbox'); }}>{label}</button>; })}</div>
     <TaskDock dock={dock} state={state} close={() => setDock(null)} focusCabin={focusCabin} showLive={showLive} toast={toast} />
     {review && <Review cabin={review} close={() => setReview(null)} toast={toast} />}
+    {report && !review && <ReportModal task={report} close={() => setReport(null)} onReview={report.changes ? () => { setReview(report); setReport(null); } : null} />}
     <CameraRelay toast={toast} />
     {notice && <div className="toast" id="toast" role="status" aria-live="polite" data-tone={notice.tone}>{notice.text}</div>}
     {(sceneError || state === initialState.current) && <div className={`load-message${sceneError ? ' error' : ''}`} role="status">{sceneError ? `The office could not start: ${sceneError}` : 'Preparing your office…'}</div>}

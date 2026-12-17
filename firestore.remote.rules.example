@@ -94,7 +94,7 @@ service cloud.firestore {
         && (!('pending' in request.resource.data) || (request.resource.data.pending is list && request.resource.data.pending.size() <= 20))
         && (!('sessions' in request.resource.data) || (request.resource.data.sessions is list && request.resource.data.sessions.size() <= 15))
         && (!('features' in request.resource.data) || (request.resource.data.features is map
-          && request.resource.data.features.keys().hasOnly(['lock', 'camera', 'cameraReady', 'telegram', 'telegramBot'])))
+          && request.resource.data.features.keys().hasOnly(['lock', 'camera', 'cameraReady', 'telegram', 'telegramBot', 'review', 'pushKey'])))
         && request.resource.data.instanceId is string
         && request.resource.data.instanceId.size() <= 64
         && ((!exists(/databases/$(database)/documents/agenverseRemote/REPLACE_WITH_OFFICE_ID/state/current)
@@ -205,7 +205,7 @@ service cloud.firestore {
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.email == request.auth.token.email
         && request.resource.data.status == 'queued'
-        && request.resource.data.action in ['lock', 'approve', 'reject', 'answer', 'telegram-link', 'telegram-unlink']
+        && request.resource.data.action in ['lock', 'approve', 'reject', 'answer', 'telegram-link', 'telegram-unlink', 'apply-changes', 'reject-changes']
         && request.resource.data.targetId is string
         && request.resource.data.targetId.size() <= 128
         && (!('text' in request.resource.data) || (request.resource.data.text is string
@@ -215,6 +215,22 @@ service cloud.firestore {
         && request.resource.data.expiresAt > request.time
         && request.resource.data.expiresAt <= request.time + duration.value(30, 's')
         && laptopOnline(request.resource.data.instanceId);
+    }
+    // Phone push subscriptions: each approved user registers only their own phone; the laptop reads them to send
+    // alerts and removes subscriptions the push service reports as expired.
+    match /agenverseRemote/REPLACE_WITH_OFFICE_ID/pushSubscriptions/{uid} {
+      allow get, list: if editor();
+      allow delete: if editor();
+      allow create, update: if editor() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['uid', 'email', 'endpoint', 'p256dh', 'auth', 'updatedAt'])
+        && request.resource.data.keys().hasAll(['uid', 'email', 'endpoint', 'p256dh', 'auth', 'updatedAt'])
+        && request.resource.data.uid == uid
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.endpoint is string && request.resource.data.endpoint.size() <= 1000
+        && request.resource.data.endpoint.matches('^https://.+')
+        && request.resource.data.p256dh is string && request.resource.data.p256dh.size() <= 200
+        && request.resource.data.auth is string && request.resource.data.auth.size() <= 100
+        && request.resource.data.updatedAt == request.time;
     }
     // Laptop camera: owner only. The phone writes a WebRTC offer; the laptop relay writes the answer.
     match /agenverseRemote/REPLACE_WITH_OFFICE_ID/camera/live {

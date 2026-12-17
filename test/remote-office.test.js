@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { EventEmitter } from 'node:events';
-import { RemoteOffice, remotePending, remoteSnapshot } from '../server/remote-office.mjs';
+import { RemoteOffice, remotePending, remoteSessions, remoteSnapshot } from '../server/remote-office.mjs';
 import { CameraBridge } from '../server/camera-bridge.mjs';
 
 function fixture(options = {}) {
@@ -396,4 +396,44 @@ test('closing the last laptop page ends live video', async () => {
   tab.emit('close');
   assert.deepEqual(ended, ['s1']);
   assert.equal(bridge.live, null);
+});
+test('laptop app sessions reach the phone with their folder name only, plus follow-up status and report', () => {
+  const sessions = remoteSessions([
+    { id: 'as-1', title: 'Fix tests', client: 'copilot-intellij', state: 'idle', cwd: 'C:\\Users\\me\\private\\nexo-application', lastActivity: 'User: secret prompt' },
+    { id: 'vs-2', title: 'Refactor', client: 'vscode-agent-host', state: 'working', cwd: '/home/me/private/web' },
+  ], [
+    { sessionId: 'vs-2', status: 'running', request: 'Add tests', changes: 0, agents: [{ id: 'm-chief', role: 'VS Code Copilot', state: 'working', activity: 'private activity' }] },
+    { sessionId: 'gone', app: 'Android Studio', folder: 'axis', title: 'Old', status: 'review', changes: 2, summary: '## Outcome\nFixed.', report: { durationMs: 1000, agentCount: 0, fileCount: 2, tokens: { input: 5, output: 5 } } },
+  ]);
+  const serialized = JSON.stringify(sessions);
+  assert.equal(serialized.includes('private'), false, 'full paths and activity stay on the laptop');
+  assert.equal(serialized.includes('secret'), false);
+  assert.deepEqual(sessions.map((item) => [item.id, item.folder, item.state, item.canPrompt]), [
+    ['as-1', 'nexo-application', 'idle', true], ['vs-2', 'web', 'working', false], ['gone', 'axis', 'closed', false],
+  ]);
+  assert.equal(sessions[1].task.status, 'running');
+  assert.deepEqual(sessions[2].task.report, { summary: '## Outcome\nFixed.', error: '', durationMs: 1000, agentCount: 0, fileCount: 2, tokens: 10, approvals: 0 });
+});
+
+test('finished task reports go to approved phones but never to guest share views', () => {
+  const local = { cabins: [{ id: 'one', name: 'Cabin 1', index: 0, color: '#fff', status: 'completed', questions: 0, approvals: 0, changes: 0, summary: '## Outcome\nShipped.', report: { durationMs: 5, agentCount: 1, fileCount: 0, tokens: { input: 1, output: 1 } }, agents: [] }], activity: [] };
+  assert.equal(remoteSnapshot(local, { chat: true }).cabins[0].report.summary, '## Outcome\nShipped.');
+  assert.equal(JSON.stringify(remoteSnapshot(local)).includes('Shipped'), false);
+});
+
+test('a phone prompt for an idle laptop session is sent to that session, and a closed session is rejected', async () => {
+  const continued = [];
+  const open = { id: 'abcdef12-3456', client: 'copilot-intellij', state: 'idle', cwd: 'C:\\work\\nexo' };
+  const { office, request, documents, calls } = fixture({ externalSessions: { list: async () => [open], get: async (id) => (id === open.id ? open : null) } });
+  office.engine.promptExternalSession = async (...args) => { continued.push(args); };
+  const queue = (cabinId) => documents.set(request.path, { status: 'queued', uid: 'approved', email: 'approved@worldline.com', instanceId: office.instanceId, cabinId, prompt: 'Add a test', expiresAt: { toMillis: () => Date.now() + 10_000 } });
+  queue('ext-abcdef12-3456');
+  await office.processPrompt(request);
+  assert.deepEqual(continued, [[open, 'Add a test', 'mobile']]);
+  assert.equal(calls.length, 0, 'no AgenVerse cabin task was started');
+  assert.equal(documents.get(request.path).status, 'started');
+  queue('ext-closed-session-1');
+  await office.processPrompt(request);
+  assert.equal(documents.get(request.path).status, 'rejected');
+  assert.equal(continued.length, 1);
 });

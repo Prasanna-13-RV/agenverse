@@ -46,6 +46,15 @@ export async function handleCabinApi({ request, response, pathname, engine, cabi
     sendJson(response, 200, found);
     return true;
   }
+  // Continue an idle Android Studio / VS Code / CLI session from AgenVerse (forked, on a reviewed copy of its folder).
+  const externalPrompt = route(/^\/api\/external-sessions\/([A-Za-z0-9-]+)\/prompt$/);
+  if (externalPrompt && method === 'POST') {
+    const body = await readJsonBody(request);
+    const found = externalSessions ? await externalSessions.get(externalPrompt[1]) : null;
+    if (!found) { sendJson(response, 404, { error: 'That session is not open any more.' }); return true; }
+    sendJson(response, 202, await engine.promptExternalSession(found, body?.message, deviceTypeFromHeaders(request.headers)));
+    return true;
+  }
   const auto = route(/^\/api\/missions\/([a-f0-9-]+)\/auto$/);
   if (auto && method === 'POST') {
     const body = await readJsonBody(request);
@@ -78,7 +87,12 @@ export async function handleCabinApi({ request, response, pathname, engine, cabi
     return true;
   }
   if (pathname === '/api/cabin-defaults' && method === 'GET') {
-    sendJson(response, 200, { chiefModel: cabinStore.getDefaultChiefModel() });
+    sendJson(response, 200, { chiefModel: cabinStore.getDefaultChiefModel(), sessionCommands: cabinStore.getSessionCommands() });
+    return true;
+  }
+  if (pathname === '/api/session-settings' && method === 'PUT') {
+    const body = await readJsonBody(request);
+    sendJson(response, 200, { sessionCommands: await cabinStore.setSessionCommands(body?.sessionCommands) });
     return true;
   }
   if (pathname === '/api/cabin-defaults' && method === 'PUT') {

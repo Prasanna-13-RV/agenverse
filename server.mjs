@@ -20,6 +20,7 @@ import { RemoteOffice } from './server/remote-office.mjs';
 import { CameraBridge } from './server/camera-bridge.mjs';
 import { windowsLock, windowsSleep } from './server/keep-awake.mjs';
 import { TelegramBot } from './server/telegram-bot.mjs';
+import { PushNotifier } from './server/push-notifier.mjs';
 import { normalizeClaudeHook, PROVIDER_ADAPTERS } from './server/provider-adapters.mjs';
 import {
   checkClaudeCli,
@@ -69,6 +70,12 @@ const cabinStore = await CabinStore.open();
 const cabinEngine = new CabinEngine({ cabinStore, createClient: (options) => new CopilotClient(options), getCatalog, stageRoot });
 await cabinEngine.init();
 let remoteOffice = null;
+// Background alerts on installed phone apps (phones opt in from Settings). AGENVERSE_REMOTE_PUSH=0 turns it off.
+let pushNotifier = null;
+if (process.env.AGENVERSE_REMOTE_OFFICE_ID && process.env.AGENVERSE_REMOTE_PUSH !== '0') {
+  try { pushNotifier = await PushNotifier.create({ engine: cabinEngine, subject: process.env.AGENVERSE_REMOTE_PUBLIC_URL }); }
+  catch (error) { console.error('Phone push alerts could not start:', error.message); }
+}
 const cameraBridge = new CameraBridge({ enabled: process.env.AGENVERSE_REMOTE_CAMERA === '1' });
 const laptopLock = process.platform === 'win32' && process.env.AGENVERSE_REMOTE_LOCK !== '0' ? windowsLock : null;
 let telegramBot = null;
@@ -135,6 +142,8 @@ async function startRelay(context) {
       externalSessions,
       camera: cameraBridge,
       telegram: telegramBot,
+      review: process.env.AGENVERSE_REMOTE_REVIEW === '1',
+      push: pushNotifier,
       onFailure: () => {
         if (remoteOffice === office) {
           clearInterval(relayTimer);
@@ -173,6 +182,7 @@ async function startRelay(context) {
 }
 const externalSessions = createExternalSessions({ exclude: () => cabinEngine.ownSessionIds() });
 const forbiddenDirs = [stageRoot, getAppDataDirectory(), activityStore.directory, rootPath];
+cabinEngine.forbiddenDirs = forbiddenDirs; // also applies to folders of sessions continued from other apps
 
 const mimeTypes = new Map([
   ['.css', 'text/css; charset=utf-8'],

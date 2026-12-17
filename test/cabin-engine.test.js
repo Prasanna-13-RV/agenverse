@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { test } from 'node:test';
 import { CabinEngine } from '../server/cabin-engine.mjs';
 import { normalizeCabinPatch } from '../server/cabin-store.mjs';
@@ -748,4 +748,123 @@ test('cabin settings are validated and MCP discovery never exposes credentials',
   assert.deepEqual(servers, [{ name: 'jira', type: 'http', host: 'jira.example.test', hasCredentials: true }]);
   assert.equal(JSON.stringify(servers).includes('SECRET'), false);
   assert.deepEqual(await discoverMcpServers(join(directory, 'missing.json')), []);
+});
+
+test('every finished task records a big-picture report: the Chief is asked for one and the engine adds the facts', async (context) => {
+  const answer = '## Outcome\nDone.\n\n## Needs your attention\nNothing';
+  const { engine, sessions } = setup(context, {
+    async script(session) {
+      if (session.options.systemMessage.content.includes('You are the Chief')) {
+        const created = await tool(session, 'create_agent').handler({ role: 'Writer', task: 'Write it', model: 'haiku', reason: 'Cheap' });
+        assert.match(created, /Result from Writer/);
+        return answer;
+      }
+      session.emit('assistant.usage', { inputTokens: 100, outputTokens: 20 });
+      return 'Written';
+    },
+  });
+  const { id } = await engine.startMission('cabin-test', 'Write a note');
+  const mission = await until(() => engine.getMission(id), (value) => value.status === 'completed' && value.endedAt, 'report');
+  assert.match(sessions[0].options.systemMessage.content, /## Outcome[\s\S]*## What was done[\s\S]*## Needs your attention/);
+  assert.equal(mission.summary, answer);
+  assert.equal(mission.report.status, 'completed');
+  assert.equal(mission.report.agentCount, 1);
+  assert.deepEqual(mission.report.agents.map((agent) => [agent.role, agent.model, agent.state, agent.result]), [['Writer', 'haiku', 'done', 'Written']]);
+  assert.deepEqual(mission.report.tokens, { input: 100, output: 20 });
+  assert.equal(mission.report.fileCount, 0);
+  assert.ok(mission.report.durationMs >= 0);
+  assert.equal(engine.snapshot().cabins[0].report.agentCount, 1);
+});
+
+test('an idle session from another app is forked and continued on a reviewed copy of its folder', async (context) => {
+  const folder = await mkdtemp(join(tmpdir(), 'agenverse-engine-session-'));
+  context.after(() => rm(folder, { recursive: true, force: true }));
+  await writeFile(join(folder, 'App.kt'), 'fun main() {}\n');
+  const answer = '## Outcome\nAdded a greeting.\n\n## Needs your attention\nApply the change.';
+  const prompts = [];
+  const { engine, sessions, names, client } = setup(context, {
+    async script(session, prompt) {
+      prompts.push(prompt);
+      await writeFile(join(session.options.workingDirectory, 'Greeting.kt'), 'val hi = "hi"\n');
+      return answer;
+    },
+  });
+  const forks = [];
+  client.rpc = { sessions: { async fork(params) {
+    forks.push(params);
+    const id = `fork-${forks.length}`;
+    names.set(id, params.name);
+    return { sessionId: id, name: params.name };
+  } } };
+  const external = { id: 'abcdef12-3456', client: 'copilot-intellij', state: 'idle', cwd: folder, title: 'Fix the unit tests' };
+  await assert.rejects(engine.promptExternalSession({ ...external, state: 'working' }, 'Add a greeting'), /still working/);
+  await assert.rejects(engine.promptExternalSession({ ...external, state: 'waiting' }, 'Add a greeting'), /waiting for an answer/);
+  await assert.rejects(engine.promptExternalSession({ ...external, cwd: '' }, 'Add a greeting'), /no project folder/);
+  await assert.rejects(engine.promptExternalSession(external, ''), /1-4,000/);
+
+  const started = await engine.promptExternalSession(external, 'Add a greeting', 'mobile');
+  assert.equal(started.cabinId, 'ext-abcdef12-3456');
+  await assert.rejects(engine.promptExternalSession(external, 'Again'), /already working/);
+  const mission = await until(() => engine.getMission(started.id), (value) => value.status === 'review' && value.endedAt, 'session follow-up');
+
+  assert.deepEqual(forks.map((fork) => fork.sessionId), ['abcdef12-3456'], 'the other app\'s session is copied, not taken over');
+  assert.equal(sessions[0].resumed, true);
+  assert.equal(sessions[0].sessionId, 'fork-1');
+  assert.notEqual(sessions[0].options.workingDirectory, folder, 'the follow-up works on a staged copy');
+  assert.match(sessions[0].options.systemMessage.content, /continuing a GitHub Copilot conversation that the owner started in Android Studio/);
+  assert.match(sessions[0].options.systemMessage.content, /## Outcome/);
+  assert.ok(sessions[0].options.tools.availableTools.includes('edit'));
+  assert.ok(!sessions[0].options.tools.availableTools.includes('powershell'), 'no commands for session follow-ups');
+  assert.match(prompts[0], /from their phone:\n\nAdd a greeting/);
+  assert.equal(mission.external.app, 'Android Studio');
+  assert.equal(mission.summary, answer);
+  assert.equal(mission.report.fileCount, 1);
+  assert.deepEqual(mission.report.files, [{ path: 'Greeting.kt', status: 'added' }]);
+  await assert.rejects(readFile(join(folder, 'Greeting.kt')), 'the real project folder is untouched until the owner applies');
+
+  const snapshot = engine.snapshot();
+  assert.equal(snapshot.cabins.some((cabin) => cabin.id.startsWith('ext-')), false);
+  assert.deepEqual(snapshot.sessionTasks.map((task) => [task.sessionId, task.status, task.changes, task.app, task.folder]),
+    [['abcdef12-3456', 'review', 1, 'Android Studio', basename(folder)]]);
+  await assert.rejects(engine.promptExternalSession(external, 'Again'), /waiting for your review/);
+  await assert.rejects(engine.continueMission(started.id, mission.agents[0].id, 'More'), /new prompt/);
+
+  assert.equal((await engine.decideChanges(started.id, { decision: 'approve' })).state, 'applied');
+  assert.equal(await readFile(join(folder, 'Greeting.kt'), 'utf8'), 'val hi = "hi"\n');
+  const second = await engine.promptExternalSession(external, 'Now add a farewell');
+  await until(() => engine.getMission(second.id), (value) => value.endedAt && value.status !== 'running', 'second follow-up');
+  assert.equal(forks.length, 2, 'each prompt copies the latest state of the app\'s session');
+  assert.match(prompts[1], /earlier follow-up[\s\S]*Added a greeting/);
+  assert.equal(engine.snapshot().sessionTasks.length, 1, 'one entry per session');
+});
+
+test('session follow-ups may run commands only when the owner allows it, and usage is archived per model', async (context) => {
+  const folder = await mkdtemp(join(tmpdir(), 'agenverse-engine-commands-'));
+  context.after(() => rm(folder, { recursive: true, force: true }));
+  const { engine, sessions, names, client } = setup(context, {
+    async script(session) {
+      session.emit('assistant.usage', { inputTokens: 40, outputTokens: 2 });
+      const permission = session.options.permissions.onRequest;
+      const pending = permission({ kind: 'shell', fullCommandText: './gradlew test' }, { requestId: 'cmd-1' });
+      await until(() => engine.snapshot().approvals, (items) => items.length === 1, 'command approval');
+      engine.decideApproval('cmd-1', 'approve');
+      assert.equal((await pending).kind, 'approve-once', 'every command waits for the owner');
+      return '## Outcome\nTests pass.';
+    },
+  });
+  client.rpc = { sessions: { async fork() { names.set('fork-x', 'fork'); return { sessionId: 'fork-x' }; } } };
+  let allowed = true;
+  engine.cabinStore.getSessionCommands = () => allowed;
+  const external = { id: 'cmd-session-1', client: 'copilot-intellij', state: 'idle', cwd: folder, title: 'Tests' };
+  const { id } = await engine.promptExternalSession(external, 'Run the tests');
+  await until(() => engine.getMission(id), (mission) => mission.endedAt, 'follow-up with commands');
+  assert.ok(sessions[0].options.tools.availableTools.includes('powershell'));
+  assert.match(sessions[0].options.systemMessage.content, /owner approves each command/);
+  const archived = engine.listTaskHistory().find((task) => task.id === id);
+  assert.deepEqual(archived.usage, { sonnet: { input: 40, output: 2 } });
+  assert.equal(archived.cabinName, `${basename(folder)} (Android Studio)`);
+  allowed = false;
+  const second = await engine.promptExternalSession(external, 'Again');
+  await until(() => engine.getMission(second.id), (mission) => mission.endedAt, 'follow-up without commands');
+  assert.ok(!sessions[1].options.tools.availableTools.includes('powershell'));
 });

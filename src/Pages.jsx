@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api, formatTokens, MISSION_LABEL, shortModel, STATE_LABEL, timeAgo, useCabins, useExternalSessions } from './api.js';
+import { ReportHistory } from './ReportHistory.jsx';
+import { clientLabel, folderOf } from './office-sessions.js';
+import { UsagePanel } from './UsagePanel.jsx';
 import { PageHeader } from './Layout.jsx';
 import { useNavigate } from './navigation.js';
 import { AuthShell } from './AuthShell.jsx';
@@ -27,7 +30,7 @@ function ExternalSessions({ sessions, error }) {
   };
   return (
     <div className="external">
-      <p className="activity">Copilot sessions that are open in other apps on this computer. Read-only: answer their questions in the app that owns them.</p>
+      <p className="activity">Copilot sessions open in Android Studio, VS Code or the Copilot CLI. Answer their own questions in that app; to give an idle one a new prompt, use its card in the office.</p>
       {error ? <Notice tone="error">{error}</Notice> : null}
       {!error && sessions.length === 0 ? <div className="empty">No other Copilot sessions are open right now.</div> : null}
       <div className="ext-list">
@@ -38,9 +41,9 @@ function ExternalSessions({ sessions, error }) {
             if (open) void load(session.id);
           }}>
             <summary>
-              <span className="top"><span className="dot" data-state={session.state} /><strong>{session.client}</strong><span className="chip" data-state={session.state}>{STATE_LABEL[session.state] || session.state}</span></span>
+              <span className="top"><span className="dot" data-state={session.state} /><strong title={session.cwd}>{folderOf(session)}</strong><span className="chip">{clientLabel(session.client)}</span><span className="chip" data-state={session.state}>{STATE_LABEL[session.state] || session.state}</span></span>
               <span className="ext-title">{session.title}</span>
-              <small className="activity">{session.cwd ? `${session.cwd} · ` : ''}{timeAgo(session.updatedAt)}{session.lastActivity ? ` · ${session.lastActivity}` : ''}</small>
+              <small className="activity">{timeAgo(session.updatedAt)}{session.lastActivity ? ` · ${session.lastActivity}` : ''}</small>
             </summary>
             <ul className="timeline ext-recent">
               {(details[session.id] || [{ text: 'Loading…' }]).map((entry, index) => <li key={`${session.id}-${index}`}>{entry.text}</li>)}
@@ -244,6 +247,15 @@ export function AgentsPage() {
               </tbody>
             </table>
           </div>
+        </section>
+        <section className="section" aria-labelledby="reports-title">
+          <h2 id="reports-title">Task reports</h2>
+          <p>What each recent task achieved, in the lead agent&apos;s own report. Search them, reread them, or post one to a Jira issue or GitLab merge request.</p>
+          <ReportHistory missions={missions} cabins={state.cabins} error={historyError} />
+        </section>
+        <section className="section" aria-labelledby="usage-title">
+          <h2 id="usage-title">Usage</h2>
+          <UsagePanel tasks={taskHistory} />
         </section>
         <section className="section" aria-labelledby="ext-title">
           <h2 id="ext-title">Other Copilot sessions on this computer</h2>
@@ -491,6 +503,7 @@ function CabinSettings({ cabin, models, servers, skills, onReload, onNotice }) {
 export function SettingsPage() {
   const [data, setData] = useState({ cabins: [], models: [], servers: [], skills: [] });
   const [defaultChiefModel, setDefaultChiefModel] = useState('');
+  const [sessionCommands, setSessionCommands] = useState(false);
   const [providers, setProviders] = useState(null);
   const [message, setMessage] = useState('');
   const [tone, setTone] = useState('ok');
@@ -522,6 +535,7 @@ export function SettingsPage() {
         });
         setData((current) => ({ ...current, servers, skills, cabins: state.cabins }));
         setDefaultChiefModel(defaults.chiefModel || '');
+        setSessionCommands(defaults.sessionCommands === true);
         for (const key of ['claude', 'copilot', 'librechat']) {
           const result = providerData.verified?.[key];
           if (result) setStatus(key, result.connected ? 'done' : 'failed', result.message);
@@ -616,6 +630,16 @@ export function SettingsPage() {
           </form>
           <div id="cabin-settings">{data.cabins.map((cabin) => <CabinSettings key={cabin.id} cabin={cabin} models={data.models} servers={data.servers} skills={data.skills} onReload={loadCabins} onNotice={say} />)}</div>
           <button className="btn" type="button" onClick={() => void addCabin()}>＋ Add cabin</button>
+        </section>
+        <section className="section" aria-labelledby="sessions-title">
+          <h2 id="sessions-title">Prompts to Android Studio, VS Code and CLI sessions</h2>
+          <p>When you send an idle session a prompt, AgenVerse continues a copy of its conversation on a reviewed copy of the project folder. It uses the default Chief model above.</p>
+          <label className="check"><input type="checkbox" checked={sessionCommands} onChange={async (event) => {
+            const enabled = event.target.checked;
+            if (enabled && !window.confirm('Let session follow-ups run commands such as builds and tests?\n\nEach command waits for your approval (on the laptop or phone). Commands run in the staged copy, but an approved command can still reach files and systems outside it.')) return;
+            try { const result = await api('/api/session-settings', { method: 'PUT', body: { sessionCommands: enabled } }); setSessionCommands(result.sessionCommands); say(result.sessionCommands ? 'Session follow-ups may now run commands after your approval.' : 'Session follow-ups can no longer run commands.'); }
+            catch (error) { say(error.message, 'error'); }
+          }} /><span>Allow commands, such as <code>./gradlew test</code>, with approval for each one<small>Applies to the next prompt you send. Without it, the agent says which command you should run.</small></span></label>
         </section>
       </main>
     </>

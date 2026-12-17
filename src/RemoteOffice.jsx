@@ -9,8 +9,30 @@ import { RemoteNeedsYou } from './RemoteNeedsYou.jsx';
 import { RemoteLock, RemoteSessions } from './RemoteLaptopControls.jsx';
 import { RemoteCamera } from './RemoteCamera.jsx';
 import { RemoteTelegram } from './RemoteTelegram.jsx';
+import { RemoteChanges } from './RemoteReview.jsx';
+import { RemotePush } from './RemotePush.jsx';
 import { auth, configured, db, officeId } from './remote-firebase.js';
+import { MISSION_LABEL } from './api.js';
+import { SummaryText } from './MissionReport.jsx';
+import { appOf, clientLabel } from './office-sessions.js';
+import { reportAttention, reportFacts, reportOutcome } from './report-text.js';
 import './remote-office.css';
+
+const SESSION_STATE = { working: 'Working', waiting: 'Needs you on the laptop', idle: 'Idle', closed: 'Closed' };
+const statusLabel = (status) => MISSION_LABEL[status] || status;
+
+// The finished task's report: outcome first, then facts, then the full text on demand.
+function RemoteReport({ status, report }) {
+  const outcome = reportOutcome(report.summary) || (status === 'failed' ? report.error : '');
+  const attention = reportAttention(report.summary);
+  return <div className="remote-report" data-status={status}>
+    <p className="remote-report-head">{status === 'failed' ? '⚠ Task failed' : status === 'review' ? '📄 Done — review the changes on the laptop' : status === 'stopped' ? '■ Stopped' : '✓ Task complete'}</p>
+    {outcome && <p>{outcome}</p>}
+    {attention.length > 0 && <p className="remote-report-attention">⚑ {attention[0]}</p>}
+    <div className="chip-row">{reportFacts(report).map((fact) => <span key={fact} className="fact">{fact}</span>)}</div>
+    {report.summary && <details className="how"><summary>Full report</summary><SummaryText text={report.summary} /></details>}
+  </div>;
+}
 
 const emptyState = { cabins: [] };
 const defaultSettings = { show3d: true, compact: false, defaultCabin: '', alerts: true };
@@ -55,7 +77,8 @@ export function OfficeScene({ state }) {
       }).catch((failure) => { if (active) setError(failure.message); });
     return () => { active = false; scene.current = null; instance?.dispose(); };
   }, []);
-  useEffect(() => { if (ready) scene.current?.update(state, []); }, [state, ready]);
+  // Android Studio / VS Code / CLI sessions on the laptop get their own cabins, just like on the desktop.
+  useEffect(() => { if (ready) scene.current?.update(state, state.sessions || []); }, [state, ready]);
   return <div className="remote-scene-wrap"><div className="remote-scene" ref={node} role="img" aria-label="3D office" />
     {error && <p role="alert">The 3D office could not start: {error}</p>}</div>;
 }
@@ -125,9 +148,15 @@ function SignedInOffice({ user }) {
   const updatedAt = state.updatedAt?.toMillis?.() || 0;
   const online = fresh && navigator.onLine && updatedAt > 0 && now - updatedAt < 45_000;
   const cabins = state.cabins || [];
+  const sessions = state.sessions || [];
+  // Idle Android Studio / VS Code / CLI sessions can take a prompt; the laptop continues them on a reviewed copy.
+  const sessionTargets = sessions.filter((session) => session.canPrompt).map((session) => ({
+    id: `ext-${session.id}`, name: session.folder || 'session', app: clientLabel(session.client),
+  }));
+  const target = sessionTargets.find((entry) => entry.id === cabinId);
   useEffect(() => {
-    if (!cabins.some((cabin) => cabin.id === cabinId)) setCabinId(cabins.find((cabin) => cabin.id === settings.defaultCabin)?.id || cabins[0]?.id || '');
-  }, [cabins, cabinId, settings.defaultCabin]);
+    if (!cabins.some((cabin) => cabin.id === cabinId) && !sessionTargets.some((entry) => entry.id === cabinId)) setCabinId(cabins.find((cabin) => cabin.id === settings.defaultCabin)?.id || cabins[0]?.id || '');
+  }, [cabins, sessionTargets.map((entry) => entry.id).join(), cabinId, settings.defaultCabin]);
 
   async function submit(event) {
     event.preventDefault();
@@ -187,10 +216,10 @@ function SignedInOffice({ user }) {
 
   const pendingItems = state.pending || [];
   const attention = Array.isArray(state.pending) ? pendingItems.length : cabins.reduce((sum, cabin) => sum + (cabin.questions || 0) + (cabin.approvals || 0), 0);
-  const sessions = state.sessions || [];
   const waitingSessions = sessions.filter((session) => session.state === 'waiting').length;
   const features = state.features || {};
-  const working = cabins.filter((cabin) => ['starting', 'running'].includes(cabin.status)).length;
+  const working = cabins.filter((cabin) => ['starting', 'running'].includes(cabin.status)).length
+    + sessions.filter((session) => ['starting', 'running'].includes(session.task?.status)).length;
   const selectedCabin = cabins.find((cabin) => cabin.id === cabinId);
   const tabs = [['office', '🏢', 'Office'], ['chat', '💬', 'Chat'], ['send', '✍️', 'Prompt'], ['laptop', '💻', 'Laptop']];
   const menu = [...tabs, ['camera', '📷', 'Camera'], ['telegram', '✈️', 'Telegram'], ['settings', '⚙️', 'Settings']];
@@ -209,6 +238,7 @@ function SignedInOffice({ user }) {
     return count > 0 ? <b className="badge">{count > 99 ? '99+' : count}</b> : null;
   };
   const telegramState = features.telegram || 'off';
+  const reviewHint = features.review ? 'Loading the changes…' : 'Changes are ready to review on the laptop. (To review them here, set AGENVERSE_REMOTE_REVIEW=1 on the laptop.)';
   const seenAttention = useRef(null);
   useEffect(() => {
     document.title = attention > 0 ? `(${attention}) AgenVerse` : 'AgenVerse';
@@ -232,9 +262,11 @@ function SignedInOffice({ user }) {
   }
 
   const promptForm = <form onSubmit={submit} className="card">
-    <div className="field"><label htmlFor="remote-cabin">Cabin</label><select id="remote-cabin" value={cabinId} onChange={(event) => setCabinId(event.target.value)} required>
-      {cabins.map((cabin) => <option value={cabin.id} key={cabin.id}>{cabin.name} — {cabin.status}</option>)}
+    <div className="field"><label htmlFor="remote-cabin">Send to</label><select id="remote-cabin" value={cabinId} onChange={(event) => setCabinId(event.target.value)} required>
+      <optgroup label="AgenVerse cabins">{cabins.map((cabin) => <option value={cabin.id} key={cabin.id}>{cabin.name} — {statusLabel(cabin.status)}</option>)}</optgroup>
+      {sessionTargets.length > 0 && <optgroup label="Idle sessions on the laptop">{sessionTargets.map((entry) => <option value={entry.id} key={entry.id}>{entry.app} · {entry.name}</option>)}</optgroup>}
     </select></div>
+    {target && <p className="hint">Continues the {target.app} conversation in <b>{target.name}</b> with its full history, on a reviewed copy of the folder. {target.app} itself will not show this follow-up; review the changes on the laptop.</p>}
     <div className="field"><label htmlFor="remote-prompt">What should the agents do?</label><textarea id="remote-prompt" ref={promptBox} value={prompt} onChange={(event) => setPrompt(event.target.value)} maxLength={4000} placeholder="Describe the task…" required /><small className="char-count">{prompt.length}/4000</small></div>
     <button className="btn btn-primary btn-block" disabled={!online || busy || !cabinId || !prompt.trim()}>{busy ? 'Sending…' : 'Send to laptop'}</button>
     {!online && <p className="hint">The laptop is offline, so prompts are paused.</p>}
@@ -264,10 +296,23 @@ function SignedInOffice({ user }) {
         <section className="card"><h2>Delegation flow</h2><p className="hint">{selectedCabin ? `${selectedCabin.name}: ${selectedCabin.status}` : 'No cabin yet'}</p><ChainFlow chain={selectedCabin?.chain} /></section>
         <section className="card"><h2>Cabins <small>{working} working</small></h2>
           {cabins.map((cabin) => <div key={cabin.id} className="cabin-row" data-selected={cabin.id === cabinId || undefined}>
-            <button type="button" className="cabin-pick" onClick={() => setCabinId(cabin.id)}><span className="swatch" style={{ background: cabin.color }} /><strong>{cabin.name}</strong><span className="status" data-status={cabin.status}>{cabin.status}</span></button>
+            <button type="button" className="cabin-pick" onClick={() => setCabinId(cabin.id)}><span className="swatch" style={{ background: cabin.color }} /><strong>{cabin.name}</strong><span className="status" data-status={cabin.status}>{statusLabel(cabin.status)}</span></button>
+            {cabin.report && <RemoteReport status={cabin.status} report={cabin.report} />}
             <ul className="agent-list">{cabin.agents.map((agent) => <li key={agent.id}><span>{agent.role}</span><em data-state={agent.state}>{agent.state}</em></li>)}</ul>
-            {(cabin.questions > 0 || cabin.approvals > 0) && <p className="hint">Waiting for you — see Needs you above.</p>}{cabin.changes > 0 && <p className="hint">Changes ready to review on the laptop.</p>}</div>)}
+            {(cabin.questions > 0 || cabin.approvals > 0) && <p className="hint">Waiting for you — see Needs you above.</p>}
+            {cabin.changes > 0 && (cabin.review ? <RemoteChanges db={db} officeId={officeId} user={user} online={online} review={cabin.review} /> : <p className="hint">{reviewHint}</p>)}</div>)}
           {cabins.length === 0 && <p className="hint">Waiting for the laptop to report its cabins.</p>}</section>
+        {sessions.length > 0 && <section className="card"><h2>Apps on the laptop <small>{sessions.length} open</small></h2>
+          {sessions.map((session) => { const task = session.task; const running = ['starting', 'running'].includes(task?.status); return <div key={session.id} className="cabin-row session-row">
+            <div className="cabin-pick"><span className="swatch" style={{ background: appOf(session.client).color }} /><strong>{session.folder || 'Session'}</strong>
+              <span className="status" data-status={running ? 'running' : session.state}>{running ? 'AgenVerse working' : SESSION_STATE[session.state] || session.state}</span></div>
+            <p className="hint">{clientLabel(session.client)} · {session.title}</p>
+            {running && <p className="hint">Follow-up: {task.request}</p>}
+            {task?.report && !running && <RemoteReport status={task.status} report={task.report} />}
+            {task?.changes > 0 && (task.review ? <RemoteChanges db={db} officeId={officeId} user={user} online={online} review={task.review} /> : <p className="hint">{reviewHint}</p>)}
+            {session.state === 'waiting' && <p className="hint">It is waiting for an answer in {clientLabel(session.client)}. Answer it on the laptop.</p>}
+            {session.canPrompt && <button type="button" className="btn btn-small" disabled={!online} onClick={() => { setCabinId(`ext-${session.id}`); setTab('send'); setTimeout(() => promptBox.current?.focus(), 50); }}>✍️ Send a prompt</button>}
+          </div>; })}</section>}
       </>}
       {tab === 'chat' && <section className="card chat-card">
         <div className="chip-row" role="tablist" aria-label="Cabin">{cabins.map((cabin) => <button key={cabin.id} type="button" role="tab" className="chip" aria-selected={cabin.id === cabinId} onClick={() => setCabinId(cabin.id)}><span className="swatch" style={{ background: cabin.color }} />{cabin.name}</button>)}</div>
@@ -305,6 +350,7 @@ function SignedInOffice({ user }) {
           {accessError && <p role="alert" className="banner" data-tone="error">{accessError}</p>}</section>
       </>}
       {tab === 'settings' && <>
+        <RemotePush db={db} officeId={officeId} user={user} features={features} />
         <section className="card"><h2>Account</h2><p>{user.email}</p><p className="hint">Office: {officeId}</p>
           <button className="btn btn-block" type="button" onClick={() => signOut(auth).catch((failure) => setError(failure.message))}>Sign out</button></section>
         <section className="card"><h2>Preferences</h2>

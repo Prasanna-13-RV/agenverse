@@ -3,6 +3,7 @@ import { createControls } from './camera.js';
 import { createCabinOffice } from './cabin-office.js';
 import { MISSION_LABEL } from './api.js';
 import { externalCabins, externalCabinView } from './office-sessions.js';
+import { reportOutcome } from './report-text.js';
 
 // React owns the UI; this adapter owns only the Three.js canvas and scene.
 export async function mountOffice(container, onSelect, onFrame) {
@@ -35,7 +36,7 @@ export async function mountOffice(container, onSelect, onFrame) {
       office,
       update(state, sessions) {
         const cabins = state.cabins;
-        const external = externalCabins(sessions).map(externalCabinView);
+        const external = externalCabins(sessions, state.sessionTasks).map(externalCabinView);
         const realKey = JSON.stringify(cabins.map(({ id, name, color, index }) => [id, name, color, index]));
         const nextKey = JSON.stringify([realKey, external.map(({ id, name, color, index }) => [id, name, color, index])]);
         if (nextKey !== cabinKey) {
@@ -52,10 +53,12 @@ export async function mountOffice(container, onSelect, onFrame) {
             activity: agent.activity, model: agent.model, parentId: agent.parentId, depth: agent.depth,
           }));
           const working = agents.filter((agent) => agent.state === 'working').length;
+          const outcome = ['completed', 'review', 'failed'].includes(cabin.status) ? reportOutcome(cabin.summary || cabin.report?.summary) : '';
           const board = isExternal ? cabin.board : {
             title: `${cabin.name} · ${MISSION_LABEL[cabin.status] || cabin.status}`,
             lines: [
               cabin.request ? cabin.request.slice(0, 70) : 'Ready for work',
+              outcome ? `Result: ${outcome.slice(0, 62)}` : null,
               `${agents.length} agent${agents.length === 1 ? '' : 's'}${working ? ` · ${working} working` : ''}`,
               cabin.questions ? `${cabin.questions} question${cabin.questions === 1 ? '' : 's'} for you` : null,
               cabin.approvals ? `${cabin.approvals} approval${cabin.approvals === 1 ? '' : 's'} waiting` : null,
@@ -63,7 +66,7 @@ export async function mountOffice(container, onSelect, onFrame) {
             ].filter(Boolean),
             tone: cabin.questions || cabin.approvals || cabin.changes ? 'attention' : ['starting', 'running'].includes(cabin.status) ? 'working' : 'idle',
           };
-          const badges = isExternal ? { questions: cabin.waiting } : { questions: cabin.questions, approvals: cabin.approvals, changes: cabin.changes };
+          const badges = isExternal ? cabin.badges : { questions: cabin.questions, approvals: cabin.approvals, changes: cabin.changes };
           const parts = { agents: JSON.stringify(agents), board: JSON.stringify(board), badges: JSON.stringify(badges) };
           const before = sent.get(cabin.id) || {};
           if (parts.agents !== before.agents) office.setAgents(cabin.id, agents);

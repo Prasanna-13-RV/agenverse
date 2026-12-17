@@ -13,6 +13,9 @@ class Reference {
 class Collection {
   constructor(ref) { this.ref = ref; }
   doc(id) { return new Reference(id ? doc(this.ref, id) : doc(this.ref)); }
+  onSnapshot(next, error) {
+    return onSnapshot(this.ref, (snapshot) => next({ docs: snapshot.docs.map((entry) => ({ id: entry.id, data: () => entry.data() })) }), error);
+  }
   where(field, operator, value) {
     const ref = query(this.ref, where(field, operator, value));
     return {

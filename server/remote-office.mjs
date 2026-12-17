@@ -28,45 +28,107 @@ function cabinChat(snapshot, cabin) {
     }));
 }
 
-// `chat` is only for the approved-user state document, never for guest share views.
-export function remoteSnapshot(snapshot, { chat = false } = {}) {
+const text = (value, max) => String(value ?? '').slice(0, max);
+const SUMMARY_TEXT = 1500;
+const FINISHED = new Set(['completed', 'review', 'failed', 'stopped', 'interrupted']);
+
+// The finished task's report (Chief's summary plus a few counts). Approved phones only, like chat.
+function remoteReport(item) {
+  if (!FINISHED.has(item.status) || (!item.summary && !item.report && !item.error)) return null;
+  const report = item.report || {};
   return {
-    cabins: snapshot.cabins.map((cabin) => ({
-      id: cabin.id, name: cabin.name, index: cabin.index, color: cabin.color,
-      status: cabin.status, questions: cabin.questions, approvals: cabin.approvals, changes: cabin.changes,
-      chain: cabinChain(snapshot, cabin),
-      ...(chat ? { chat: cabinChat(snapshot, cabin) } : {}),
-      agents: cabin.agents.map((agent) => ({
-        id: agent.id, role: agent.role, isChief: agent.isChief, parentId: agent.parentId,
-        depth: agent.depth, state: agent.state,
-      })),
-    })),
+    summary: text(item.summary, SUMMARY_TEXT), error: text(item.error, 300),
+    durationMs: Number(report.durationMs) || 0, agentCount: Number(report.agentCount) || 0, fileCount: Number(report.fileCount) || 0,
+    tokens: (Number(report.tokens?.input) || 0) + (Number(report.tokens?.output) || 0), approvals: Number(report.approvals) || 0,
   };
 }
 
-const text = (value, max) => String(value ?? '').slice(0, max);
+const remoteAgents = (agents) => (agents || []).slice(0, 30).map((agent) => ({
+  id: text(agent.id, 64), role: text(agent.role, 40), isChief: Boolean(agent.isChief), parentId: agent.parentId ?? null,
+  depth: Number(agent.depth) || 0, state: text(agent.state, 20),
+}));
+
+// `chat` is only for the approved-user state document, never for guest share views.
+export function remoteSnapshot(snapshot, { chat = false } = {}) {
+  return {
+    cabins: snapshot.cabins.map((cabin) => {
+      const report = chat ? remoteReport(cabin) : null;
+      return {
+        id: cabin.id, name: cabin.name, index: cabin.index, color: cabin.color,
+        status: cabin.status, questions: cabin.questions, approvals: cabin.approvals, changes: cabin.changes,
+        chain: cabinChain(snapshot, cabin),
+        ...(chat ? { chat: cabinChat(snapshot, cabin) } : {}),
+        ...(report ? { report } : {}),
+        agents: cabin.agents.map((agent) => ({
+          id: agent.id, role: agent.role, isChief: agent.isChief, parentId: agent.parentId,
+          depth: agent.depth, state: agent.state,
+        })),
+      };
+    }),
+  };
+}
 
 // Approvals and questions waiting for a person, so approved phones can answer them. Editors only.
 export function remotePending(snapshot) {
   const approvals = (snapshot.approvals || []).map((item) => ({
-    id: text(item.id, 128), type: 'approval', cabinId: text(item.cabinId, 64), role: text(item.role, 40),
+    id: text(item.id, 128), type: 'approval', cabinId: text(item.cabinId, 64), cabinName: text(item.cabinName, 80), role: text(item.role, 40),
     kind: text(item.kind, 40), risk: text(item.risk, 20), title: text(item.title, 200), detail: text(item.detail, 600),
   }));
   const questions = (snapshot.questions || []).map((item) => ({
-    id: text(item.id, 128), type: 'question', cabinId: text(item.cabinId, 64), role: text(item.role, 40),
+    id: text(item.id, 128), type: 'question', cabinId: text(item.cabinId, 64), cabinName: text(item.cabinName, 80), role: text(item.role, 40),
     question: text(item.question, 600), choices: (item.choices || []).slice(0, 8).map((choice) => text(choice, 120)),
   }));
   return [...approvals, ...questions].slice(0, 20);
 }
 
-// VS Code / Copilot CLI sessions running on the laptop. Titles and state only; paths and logs stay local.
-export function remoteSessions(list) {
-  return (list || []).slice(0, 15).map((item) => ({
-    id: text(item.id, 64), title: text(item.title, 110), client: text(item.client, 60), state: text(item.state, 20),
+const folderName = (path) => String(path || '').split(/[\\/]/).filter(Boolean).pop() || '';
+
+// Android Studio / VS Code / Copilot CLI sessions running on the laptop: title, state and the project folder's
+// name only. Full paths and logs stay local. `tasks` are AgenVerse follow-ups sent to those sessions.
+export function remoteSessions(list, tasks = []) {
+  const bySession = new Map((tasks || []).map((task) => [task.sessionId, task]));
+  const remoteTask = (task) => task && {
+    missionId: text(task.missionId, 64), status: text(task.status, 20), request: text(task.request, 200),
+    questions: Number(task.questions) || 0, approvals: Number(task.approvals) || 0, changes: Number(task.changes) || 0,
+    agents: remoteAgents(task.agents), report: remoteReport(task),
+  };
+  const open = (list || []).slice(0, 15).map((item) => {
+    const task = bySession.get(item.id);
+    const busy = task && (['starting', 'running'].includes(task.status) || task.changes > 0);
+    return {
+      id: text(item.id, 64), title: text(item.title, 110), client: text(item.client, 60), state: text(item.state, 20),
+      folder: text(folderName(item.cwd), 80), canPrompt: item.state === 'idle' && Boolean(item.cwd) && !busy,
+      ...(task ? { task: remoteTask(task) } : {}),
+    };
+  });
+  // Follow-ups whose session was closed in the other app stay visible until they finish and are reviewed.
+  const listed = new Set(open.map((item) => item.id));
+  const orphans = (tasks || []).filter((task) => !listed.has(task.sessionId)).slice(0, Math.max(0, 15 - open.length)).map((task) => ({
+    id: text(task.sessionId, 64), title: text(task.title, 110), client: text(task.app, 60), state: 'closed',
+    folder: text(task.folder, 80), canPrompt: false, task: remoteTask(task),
   }));
+  return [...open, ...orphans];
 }
 
-const COMMAND_ACTIONS = new Set(['lock', 'approve', 'reject', 'answer', 'telegram-link', 'telegram-unlink']);
+const SESSION_PREFIX = 'ext-';
+const COMMAND_ACTIONS = new Set(['lock', 'approve', 'reject', 'answer', 'telegram-link', 'telegram-unlink', 'apply-changes', 'reject-changes']);
+const REVIEW_LIMITS = { files: 25, diff: 3000, total: 40_000 };
+
+// Staged changes for phone review (AGENVERSE_REMOTE_REVIEW=1 only): paths, status and trimmed diffs.
+export function remoteReview(missionId, changes) {
+  let budget = REVIEW_LIMITS.total;
+  const files = changes.slice(0, REVIEW_LIMITS.files).map((change) => {
+    let diff = typeof change.diff === 'string' ? change.diff : '';
+    if (diff.length > REVIEW_LIMITS.diff) diff = `${diff.slice(0, REVIEW_LIMITS.diff)}\n… (diff shortened; see the laptop for all of it)`;
+    if (diff.length > budget) diff = '';
+    budget -= diff.length;
+    return {
+      path: text(change.path, 200), status: text(change.status, 20), binary: Boolean(change.binary), diff,
+      omitted: !diff && Boolean(change.diff || change.diffOmitted),
+    };
+  });
+  return { missionId: text(missionId, 64), count: changes.length, files, truncated: changes.length > files.length };
+}
 const OWNER_ACTIONS = new Set(['telegram-link', 'telegram-unlink']);
 const CAMERA_FRESH_MS = 60_000;
 const MAX_PHOTO = 700_000;
@@ -74,7 +136,7 @@ const MAX_PHOTO = 700_000;
 export class RemoteOffice {
   constructor({
     db, engine, officeId, keepAwake = false, authorize = async () => false, isOwner = async () => false,
-    lock = null, externalSessions = null, camera = null, telegram = null, onFailure = () => {},
+    lock = null, externalSessions = null, camera = null, telegram = null, onFailure = () => {}, review = false, push = null,
   }) {
     if (!/^[a-zA-Z0-9_-]{1,64}$/.test(officeId || '')) throw new Error('Remote office ID must contain 1-64 letters, numbers, underscores, or hyphens.');
     this.engine = engine;
@@ -108,13 +170,48 @@ export class RemoteOffice {
     this.cameraPhoto = db.collection('agenverseRemote').doc(officeId).collection('camera').doc('photo');
     this.cameraHandled = new Set();
     this.telegram = telegram;
+    this.review = Boolean(review);
+    this.reviews = new Map();
+    this.reviewLoading = new Set();
+    this.push = push;
   }
 
   features() {
     return {
       lock: Boolean(this.lock), camera: Boolean(this.camera), cameraReady: Boolean(this.camera?.connected),
       telegram: this.telegram?.state() || 'off', telegramBot: text(this.telegram?.username, 64),
+      review: this.review, pushKey: text(this.push?.publicKey, 120),
     };
+  }
+
+  // Keeps the staged diffs of tasks awaiting review, so approved phones can review and apply them.
+  attachReviews(local, snapshot) {
+    const wanted = new Map();
+    for (const cabin of local.cabins) if (cabin.changes > 0 && cabin.missionId) wanted.set(cabin.missionId, cabin.changes);
+    for (const task of local.sessionTasks || []) if (task.changes > 0 && task.missionId) wanted.set(task.missionId, task.changes);
+    for (const id of this.reviews.keys()) if (!wanted.has(id)) this.reviews.delete(id);
+    for (const [id, count] of wanted) {
+      const cached = this.reviews.get(id);
+      if (!cached || (cached.count !== count && Date.now() - cached.loadedAt > 30_000)) this.loadReview(id);
+    }
+    const strip = ({ loadedAt: _loaded, ...review }) => review;
+    for (const cabin of snapshot.cabins) {
+      const review = this.reviews.get(local.cabins.find((entry) => entry.id === cabin.id)?.missionId);
+      if (review && cabin.changes > 0) cabin.review = strip(review);
+    }
+    for (const session of snapshot.sessions || []) {
+      const review = session.task && this.reviews.get(session.task.missionId);
+      if (review && session.task.changes > 0) session.task.review = strip(review);
+    }
+  }
+
+  loadReview(missionId) {
+    if (this.reviewLoading.has(missionId) || typeof this.engine.getChanges !== 'function') return;
+    this.reviewLoading.add(missionId);
+    void Promise.resolve().then(() => this.engine.getChanges(missionId))
+      .then((changes) => { this.reviews.set(missionId, { ...remoteReview(missionId, changes), loadedAt: Date.now() }); this.schedule(); })
+      .catch((error) => console.error('Unable to read staged changes for the phone:', error.message))
+      .finally(() => this.reviewLoading.delete(missionId));
   }
 
   // Keep-awake on/off from the laptop itself (Telegram). Uses the same document as the phone, so both stay in sync.
@@ -141,8 +238,8 @@ export class RemoteOffice {
   async refreshSessions() {
     if (!this.externalSessions || this.closed) return;
     try {
-      const next = remoteSessions(await this.externalSessions.list());
-      if (JSON.stringify(next) !== JSON.stringify(this.sessionList)) {
+      const next = await this.externalSessions.list();
+      if (JSON.stringify(remoteSessions(next)) !== JSON.stringify(remoteSessions(this.sessionList))) {
         this.sessionList = next;
         this.schedule();
       }
@@ -157,7 +254,8 @@ export class RemoteOffice {
       const local = this.engine.snapshot();
       const snapshot = remoteSnapshot(local, { chat: true });
       snapshot.pending = remotePending(local);
-      snapshot.sessions = this.sessionList;
+      snapshot.sessions = remoteSessions(this.sessionList, local.sessionTasks);
+      if (this.review) this.attachReviews(local, snapshot);
       snapshot.features = this.features();
       snapshot.keepAwake = this.keepAwake
         ? { status: this.keepAwake.status, error: this.keepAwake.error }
@@ -281,7 +379,14 @@ export class RemoteOffice {
         return;
       }
       try {
-        await this.engine.startMission(claimed.cabinId, claimed.prompt, [], 'mobile');
+        if (claimed.cabinId.startsWith(SESSION_PREFIX)) {
+          // A prompt for an idle Android Studio / VS Code / CLI session open on the laptop.
+          const session = await this.externalSessions?.get(claimed.cabinId.slice(SESSION_PREFIX.length));
+          if (!session) throw new Error('That session is not open any more.');
+          await this.engine.promptExternalSession(session, claimed.prompt, 'mobile');
+        } else {
+          await this.engine.startMission(claimed.cabinId, claimed.prompt, [], 'mobile');
+        }
       } catch (error) {
         console.error('Remote task could not start:', error.message);
         await ref.update({ status: 'rejected' });
@@ -326,9 +431,30 @@ export class RemoteOffice {
       console.log('Remote lock: the laptop was locked from the phone.');
     } else if (action === 'answer') {
       this.engine.answerQuestion(targetId, { answer: value });
+    } else if (action === 'apply-changes' || action === 'reject-changes') {
+      return this.decideChanges(action, targetId, value);
     } else {
       this.engine.decideApproval(targetId, action);
     }
+  }
+
+  // Applies (all or the selected files) or discards a task's staged changes. Returns a note for the phone.
+  async decideChanges(action, missionId, value) {
+    if (!this.review) throw new Error('Reviewing changes from the phone is turned off on the laptop. Set AGENVERSE_REMOTE_REVIEW=1.');
+    let paths;
+    if (action === 'apply-changes' && value) {
+      try { paths = JSON.parse(value); } catch { paths = null; }
+      if (!Array.isArray(paths) || !paths.length || paths.some((path) => typeof path !== 'string')) throw new Error('Choose at least one file to apply.');
+    }
+    const result = await this.engine.decideChanges(missionId, { decision: action === 'apply-changes' ? 'approve' : 'reject', ...(paths ? { paths } : {}) });
+    this.reviews.delete(missionId);
+    this.schedule();
+    console.log(`Remote review: staged changes ${action === 'apply-changes' ? 'applied' : 'discarded'} from the phone.`);
+    if (action === 'reject-changes') return 'Changes discarded. The project folder was not modified.';
+    const held = (result.conflicts?.length || 0) + (result.skipped?.length || 0);
+    return held
+      ? `Applied ${result.applied.length} file(s). ${held} changed on the laptop since the task started and stay for review there.`
+      : `Applied ${result.applied.length} file(s) to the project folder.`;
   }
 
   // Phone commands: lock the laptop, or approve/reject/answer what an agent is waiting for.
@@ -359,13 +485,14 @@ export class RemoteOffice {
         await ref.update({ status: 'rejected', error: 'Not allowed.' });
         return;
       }
+      let note;
       try {
-        await this.runCommand(claimed);
+        note = await this.runCommand(claimed);
       } catch (error) {
         await ref.update({ status: 'rejected', error: text(error.message || 'Failed.', 300) });
         return;
       }
-      await ref.update({ status: 'done' });
+      await ref.update({ status: 'done', ...(typeof note === 'string' && note ? { error: text(note, 300) } : {}) });
     } catch (error) {
       console.error('Remote command processing failed:', error.message);
     } finally {
@@ -447,7 +574,7 @@ export class RemoteOffice {
 
   async start() {
     this.unsubscribeEngine = this.engine.onChange(() => this.schedule());
-    if (this.externalSessions) this.sessionList = remoteSessions(await this.externalSessions.list().catch(() => []));
+    if (this.externalSessions) this.sessionList = await this.externalSessions.list().catch(() => []);
     this.publishing = true;
     try {
       await this.publish();
@@ -506,6 +633,7 @@ export class RemoteOffice {
       this.unsubscribePhoto = this.listen(this.cameraPhoto, (data) => this.handlePhoto(data), 'Remote photo');
     }
     if (this.externalSessions) this.sessionsTimer = setInterval(() => { void this.refreshSessions(); }, 10_000);
+    this.push?.attach(this.db.collection('agenverseRemote').doc(this.officeId).collection('pushSubscriptions'));
     this.heartbeat = setInterval(() => this.schedule(), HEARTBEAT_MS);
   }
 
@@ -522,6 +650,7 @@ export class RemoteOffice {
     this.unsubscribeCommands?.();
     this.unsubscribeLive?.();
     this.unsubscribePhoto?.();
+    this.push?.detach();
     if (this.camera) {
       const live = this.camera.live?.id;
       this.camera.onChange = null;

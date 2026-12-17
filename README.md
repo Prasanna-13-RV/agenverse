@@ -1,6 +1,6 @@
 # AgenVerse
 
-AgenVerse runs the 3D office animation locally in the browser. The optional remote phone UI uses Firebase for compact office status and prompt handoff; it does not send animation frames or stream full activity logs. Signed-in, approved phones also get a **Chat** tab: the delegation flow plus the latest 30 chat lines per cabin (each trimmed to 240 characters, without tool output or details) are included in the same batched status write, so chat adds no extra Firestore writes. These lines can include your prompt text and agent messages; guest QR views never receive them.
+AgenVerse runs the 3D office animation locally in the browser. The optional remote phone UI uses Firebase for compact office status and prompt handoff; it does not send animation frames or stream full activity logs. Signed-in, approved phones also get a **Chat** tab: the delegation flow plus the latest 30 chat lines per cabin (each trimmed to 240 characters, without tool output or details) are included in the same batched status write, so chat adds no extra Firestore writes. These lines can include your prompt text and agent messages; guest QR views never receive them. Finished-task reports and the folder names of Copilot sessions open on the laptop travel the same way (see *Task reports* and *Apps on the laptop* below).
 
 ## Local development
 
@@ -73,7 +73,28 @@ The feature makes a temporary Windows system and display keep-awake request thro
 
 - **Lock laptop** (Laptop tab, tap twice) shows the normal Windows lock screen through `LockWorkStation`. Agents and prompts keep running in the background. Unlocking always needs your Windows password or PIN at the laptop; the phone can never unlock it. Set `AGENVERSE_REMOTE_LOCK=0` to turn this off.
 - **Needs you** (Office tab) lists AgenVerse approvals and agent questions. Approve, reject, or answer them from the phone; the phone vibrates when a new one arrives (toggle in Settings).
-- **VS Code & other sessions** (Laptop tab) lists Copilot sessions running in VS Code or the Copilot CLI and shows when one is waiting. Those apps only accept approvals on the laptop, so answer them there or run the task in an AgenVerse cabin instead. Android Studio does not report its Copilot sessions.
+- **Apps on the laptop** (Office tab, Laptop tab and the 3D office) shows every Copilot session open in Android Studio, VS Code or the Copilot CLI as its own cabin, named after its project folder (only the folder name and session title leave the laptop, never the full path or its log). Those apps only accept their own approvals on the laptop, so answer those there.
+- **Prompt an idle session** (Prompt tab → *Idle sessions on the laptop*, or **Send a prompt** on a session card, on the phone or desktop): AgenVerse copies (forks) that session's conversation, with its full history, and continues it on a reviewed staged copy of the project folder. The original session in Android Studio/VS Code is not changed, and its chat window does not show the follow-up. The follow-up's questions and approvals appear under **Needs you**; it runs commands only if you allow that in Settings (see below); review its file changes on the laptop, or on the phone with phone review turned on. A session that is working or waiting in its app cannot take a prompt.
+
+- **Commands in session follow-ups** are off by default. Turn on *Settings → Prompts to Android Studio, VS Code and CLI sessions → Allow commands* to let a follow-up run builds or tests (for example `./gradlew test`); every command waits for your approval on the laptop or phone. Build output folders are not copied into the staged copy, so a first build can take longer.
+
+### Review and apply changes from the phone (optional)
+
+Set `AGENVERSE_REMOTE_REVIEW=1` on the laptop, restart, and republish the Firestore rules. When a task (or session follow-up) finishes with staged changes, approved phones then see the changed files with their diffs (up to 25 files, 3,000 characters per file and 40,000 in total; longer diffs are shortened) and can **Apply** all or selected files, or **Discard all**, each with a second tap to confirm. Files edited on the laptop since the task started are kept back for review there. **This sends code diffs from your project through Firebase**: only enable it if your organization allows that. Without the setting, review stays on the laptop as before.
+
+### Phone notifications
+
+Installed phone apps can receive background alerts (new approvals, questions, and finished tasks with the report's outcome) even when the app is closed: open **☰ → Settings → Turn on notifications** on each phone. On iPhone, add the app to the Home Screen first. The laptop sends the alerts itself with Web Push (VAPID keys are created in the AgenVerse data folder as `push-vapid.json`); the alert text is end-to-end encrypted to the phone and passes through the phone's push service (Google, Apple or Mozilla). Alerts stop while the laptop is asleep or offline. Set `AGENVERSE_REMOTE_PUSH=0` to turn this off. Telegram's finished-task alert now also starts with the outcome sentence.
+
+### Reports and usage on the Agents page
+
+**Task reports** lists the reports of recent tasks, with search, **Read full report**, and **Post to Jira / GitLab**: enter an issue key or merge-request URL and pick a cabin with the Jira or GitLab MCP server; that cabin runs a short task that posts the report as a comment (the write still asks for approval unless auto mode is on). **Usage** shows tokens today, over 7 and 30 days, per day, per cabin and per model, from the task archive (provider-reported counts only; Copilot bills by premium requests, so this shows relative effort, not cost). Tasks finished before this version have no usage counts.
+
+**After updating, republish the Firestore rules** from `firestore.remote.rules.example`: the relay publishes the new `review` and `pushKey` features, accepts the `apply-changes`/`reject-changes` commands, and phones register push subscriptions in `pushSubscriptions/{uid}`.
+
+### Task reports
+
+When a task finishes, the Chief (or the session's Copilot) ends with a short report: **Outcome**, **What was done**, **Changes**, **How it was checked** and **Needs your attention**. AgenVerse adds facts it measured itself (duration, helper agents, files changed, approvals, tokens). The report appears on the cabin card (desktop and phone), in the 3D board, in desktop notifications and in **Read full report**. Approved phones receive the report text (up to 1,500 characters) in the same batched status write as chat; guest QR views never receive it.
 
 ### Optional camera
 

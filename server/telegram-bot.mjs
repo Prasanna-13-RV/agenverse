@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
+import { outcomeLine } from './push-notifier.mjs';
 
 const LINK_MS = 10 * 60_000;
 const POLL_SECONDS = 25;
@@ -405,8 +406,10 @@ export class TelegramBot {
     for (const cabin of finished) {
       const icon = cabin.status === 'failed' || cabin.status === 'interrupted' ? '❌' : '✅';
       const outcome = { completed: 'finished', review: 'finished — changes ready to review on the laptop', failed: 'failed', interrupted: 'was interrupted' }[cabin.status];
+      // Lead with the report's one-line outcome, then the rest of the report.
+      const headline = cabin.status === 'failed' ? '' : outcomeLine(cabin.summary);
       const detail = cabin.status === 'failed' ? cabin.error : cabin.summary;
-      await this.reply(`${icon} <b>${escape(cabin.name)}</b> ${outcome}.${cabin.request ? `\nTask: <i>${escape(clip(cabin.request, 150))}</i>` : ''}${detail ? `\n${escape(clip(detail, 600))}` : ''}`);
+      await this.reply(`${icon} <b>${escape(cabin.name)}</b> ${outcome}.${cabin.request ? `\nTask: <i>${escape(clip(cabin.request, 150))}</i>` : ''}${headline ? `\n<b>${escape(headline)}</b>` : ''}${detail ? `\n${escape(clip(detail, 600))}` : ''}`);
     }
   }
 }
