@@ -124,3 +124,20 @@ test('plot grid preserves small cabins and separates growing neighboring cabins'
   assert.equal(original.cabins[0].slot, 0);
   assert.deepEqual(layoutPlots([{ id: 'a', index: 0, ...small }]), original);
 });
+
+test('the Chief keeps its chair until the whole task is finished', () => {
+  const layout = createOfficeLayout(4);
+  const team = (chiefState, helperState) => [
+    { id: 'chief', isChief: true, state: chiefState },
+    { id: 'helper', isChief: false, state: helperState },
+    { id: 'done', isChief: false, state: 'done' },
+  ];
+  for (const [chief, helper] of [['working', 'working'], ['done', 'working'], ['idle', 'waiting'], ['done', 'starting']]) {
+    const seats = assignLoungeSeats(team(chief, helper), layout.loungeSeats);
+    assert.equal(seats.has('chief'), false, `Chief stays at the desk (${chief}/${helper})`);
+    assert.equal(seats.has('done'), true, 'finished agents still relax');
+  }
+  const finished = assignLoungeSeats(team('done', 'done'), layout.loungeSeats);
+  assert.equal(finished.has('chief'), true, 'once everything is done the Chief may relax');
+  assert.equal(assignLoungeSeats([{ id: 'chief', isChief: true, state: 'idle' }], layout.loungeSeats).has('chief'), true, 'an idle cabin is quiet');
+});

@@ -10,10 +10,16 @@ export function isLoungeState(state) {
   return state === 'idle' || state === 'done' || state === 'stopped';
 }
 
+const ACTIVE_STATES = new Set(['starting', 'working', 'waiting']);
+
+// The Chief coordinates the whole task, so it keeps its chair while anyone in the cabin is still at work,
+// even when its own turn is idle (for example while the owner is working with one of its agents).
 export function assignLoungeSeats(agents, seats) {
   const assignments = new Map();
+  const taskActive = agents.some((agent) => ACTIVE_STATES.has(agent.state));
   for (const agent of agents) {
     if (assignments.size >= seats.length) break;
+    if (agent.isChief && taskActive) continue;
     if (isLoungeState(agent.state)) assignments.set(agent.id, seats[assignments.size]);
   }
   return assignments;

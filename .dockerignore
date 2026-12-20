@@ -11,3 +11,9 @@ workspace
 *.log
 Dockerfile
 docker-compose.yml
+# The VS Code extension is packaged inside the image; its dependencies and build output are rebuilt there.
+extensions/vscode/node_modules
+extensions/vscode/dist
+extensions/vscode/media/webview
+extensions/vscode/*.vsix
+public/downloads/*.vsix

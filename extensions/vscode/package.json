@@ -1,0 +1,713 @@
+{
+  "name": "agenverse",
+  "displayName": "AgenVerse",
+  "description": "Your AI workforce office inside VS Code: a live 3D office, cabins of agents, native review of their changes, and an @agenverse chat participant for Copilot.",
+  "version": "0.1.0",
+  "publisher": "agenverse",
+  "private": true,
+  "license": "UNLICENSED",
+  "main": "./dist/extension.js",
+  "icon": "media/icon.png",
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "categories": [
+    "AI",
+    "Chat",
+    "Other"
+  ],
+  "keywords": [
+    "agents",
+    "copilot",
+    "ai",
+    "office",
+    "review"
+  ],
+  "extensionKind": [
+    "ui",
+    "workspace"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build:host": "node esbuild.mjs",
+    "build:webview": "vite build --config webview/vite.config.mjs",
+    "build": "npm run typecheck && npm run build:host && npm run build:webview",
+    "watch": "node esbuild.mjs --watch",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "package": "npm run build && vsce package --no-dependencies --allow-missing-repository --skip-license",
+    "test:integration": "node test/integration/run.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "@types/vscode": "1.100.0",
+    "@vscode/test-electron": "4.0.0",
+    "@vscode/vsce": "3.9.2",
+    "esbuild": "0.28.2",
+    "typescript": "5.9.3"
+  },
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "agenverse",
+          "title": "AgenVerse",
+          "icon": "media/agenverse.svg"
+        }
+      ]
+    },
+    "views": {
+      "agenverse": [
+        {
+          "id": "agenverse.cabins",
+          "name": "Cabins and Agents",
+          "contextualTitle": "AgenVerse"
+        },
+        {
+          "id": "agenverse.inbox",
+          "name": "Needs You",
+          "contextualTitle": "AgenVerse",
+          "when": "agenverse.connected"
+        },
+        {
+          "id": "agenverse.changes",
+          "name": "Changes to Review",
+          "contextualTitle": "AgenVerse",
+          "when": "agenverse.connected"
+        },
+        {
+          "id": "agenverse.apps",
+          "name": "Apps on this Laptop",
+          "contextualTitle": "AgenVerse",
+          "when": "agenverse.connected",
+          "visibility": "collapsed"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "agenverse.cabins",
+        "contents": "AgenVerse is not connected.\n[Reconnect](command:agenverse.reconnect)\n[Open the settings](command:agenverse.openSettings)",
+        "when": "!agenverse.connected"
+      },
+      {
+        "view": "agenverse.cabins",
+        "contents": "There are no cabins yet. Add one in the AgenVerse app.\n[Open AgenVerse](command:agenverse.openWeb)",
+        "when": "agenverse.connected && !agenverse.hasCabins"
+      },
+      {
+        "view": "agenverse.apps",
+        "contents": "No Copilot sessions are open in Android Studio, VS Code or the CLI right now.",
+        "when": "agenverse.connected"
+      }
+    ],
+    "commands": [
+      {
+        "command": "agenverse.openOffice",
+        "title": "Open the 3D Office",
+        "category": "AgenVerse",
+        "icon": "$(organization)"
+      },
+      {
+        "command": "agenverse.newTask",
+        "title": "New Task…",
+        "category": "AgenVerse",
+        "icon": "$(add)"
+      },
+      {
+        "command": "agenverse.quickTask",
+        "title": "Quick Task…",
+        "category": "AgenVerse",
+        "icon": "$(zap)"
+      },
+      {
+        "command": "agenverse.askAboutSelection",
+        "title": "Ask a Cabin About the Selection…",
+        "category": "AgenVerse",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "agenverse.promptSession",
+        "title": "Send a Prompt to an Idle Android Studio or VS Code Session…",
+        "category": "AgenVerse",
+        "icon": "$(device-desktop)"
+      },
+      {
+        "command": "agenverse.stopTask",
+        "title": "Stop Task",
+        "category": "AgenVerse",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "agenverse.dismissTask",
+        "title": "Clear Finished Task",
+        "category": "AgenVerse",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "agenverse.approve",
+        "title": "Approve",
+        "category": "AgenVerse",
+        "icon": "$(check)"
+      },
+      {
+        "command": "agenverse.reject",
+        "title": "Reject",
+        "category": "AgenVerse",
+        "icon": "$(close)"
+      },
+      {
+        "command": "agenverse.showApproval",
+        "title": "Show Details and Decide",
+        "category": "AgenVerse",
+        "icon": "$(eye)"
+      },
+      {
+        "command": "agenverse.answerQuestion",
+        "title": "Answer",
+        "category": "AgenVerse",
+        "icon": "$(comment)"
+      },
+      {
+        "command": "agenverse.approveAll",
+        "title": "Approve All Waiting Requests…",
+        "category": "AgenVerse",
+        "icon": "$(check-all)"
+      },
+      {
+        "command": "agenverse.acceptFile",
+        "title": "Accept",
+        "category": "AgenVerse",
+        "icon": "$(check)"
+      },
+      {
+        "command": "agenverse.rejectFile",
+        "title": "Reject",
+        "category": "AgenVerse",
+        "icon": "$(discard)"
+      },
+      {
+        "command": "agenverse.acceptAll",
+        "title": "Accept All Changes",
+        "category": "AgenVerse",
+        "icon": "$(check-all)"
+      },
+      {
+        "command": "agenverse.rejectAll",
+        "title": "Reject All Changes…",
+        "category": "AgenVerse",
+        "icon": "$(discard)"
+      },
+      {
+        "command": "agenverse.acceptCurrentDiff",
+        "title": "Accept This File",
+        "category": "AgenVerse",
+        "icon": "$(check)"
+      },
+      {
+        "command": "agenverse.rejectCurrentDiff",
+        "title": "Reject This File",
+        "category": "AgenVerse",
+        "icon": "$(discard)"
+      },
+      {
+        "command": "agenverse.reviewChanges",
+        "title": "Review Changes",
+        "category": "AgenVerse",
+        "icon": "$(diff)"
+      },
+      {
+        "command": "agenverse.readReport",
+        "title": "Read Report",
+        "category": "AgenVerse",
+        "icon": "$(book)"
+      },
+      {
+        "command": "agenverse.showLog",
+        "title": "Show Task Log",
+        "category": "AgenVerse",
+        "icon": "$(output)"
+      },
+      {
+        "command": "agenverse.useThisFolder",
+        "title": "Use the Open Folder for a Cabin…",
+        "category": "AgenVerse",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "agenverse.reconnect",
+        "title": "Reconnect",
+        "category": "AgenVerse",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "agenverse.setAccessToken",
+        "title": "Set Access Token…",
+        "category": "AgenVerse",
+        "icon": "$(key)"
+      },
+      {
+        "command": "agenverse.openSettings",
+        "title": "Open Settings",
+        "category": "AgenVerse",
+        "icon": "$(settings-gear)"
+      },
+      {
+        "command": "agenverse.openWeb",
+        "title": "Open AgenVerse in the Browser",
+        "category": "AgenVerse",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "agenverse.focusCabin",
+        "title": "Show Cabin in the Office",
+        "category": "AgenVerse"
+      },
+      {
+        "command": "agenverse.focusAgent",
+        "title": "Show Agent in the Office",
+        "category": "AgenVerse"
+      },
+      {
+        "command": "agenverse.decideApproval",
+        "title": "Decide Approval",
+        "category": "AgenVerse"
+      },
+      {
+        "command": "agenverse.openDiff",
+        "title": "Open Diff",
+        "category": "AgenVerse"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "agenverse.focusCabin",
+          "when": "false"
+        },
+        {
+          "command": "agenverse.focusAgent",
+          "when": "false"
+        },
+        {
+          "command": "agenverse.decideApproval",
+          "when": "false"
+        },
+        {
+          "command": "agenverse.openDiff",
+          "when": "false"
+        },
+        {
+          "command": "agenverse.approve",
+          "when": "false"
+        },
+        {
+          "command": "agenverse.reject",
+          "when": "false"
+        },
+        {
+          "command": "agenverse.showApproval",
+          "when": "false"
+        },
+        {
+          "command": "agenverse.answerQuestion",
+          "when": "false"
+        },
+        {
+          "command": "agenverse.acceptFile",
+          "when": "false"
+        },
+        {
+          "command": "agenverse.rejectFile",
+          "when": "false"
+        },
+        {
+          "command": "agenverse.dismissTask",
+          "when": "false"
+        },
+        {
+          "command": "agenverse.stopTask",
+          "when": "false"
+        },
+        {
+          "command": "agenverse.readReport",
+          "when": "false"
+        },
+        {
+          "command": "agenverse.acceptCurrentDiff",
+          "when": "isInDiffEditor && resourceScheme == agenverse-change"
+        },
+        {
+          "command": "agenverse.rejectCurrentDiff",
+          "when": "isInDiffEditor && resourceScheme == agenverse-change"
+        },
+        {
+          "command": "agenverse.askAboutSelection",
+          "when": "agenverse.connected"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "agenverse.openOffice",
+          "when": "view == agenverse.cabins",
+          "group": "navigation@1"
+        },
+        {
+          "command": "agenverse.newTask",
+          "when": "view == agenverse.cabins && agenverse.connected",
+          "group": "navigation@2"
+        },
+        {
+          "command": "agenverse.quickTask",
+          "when": "view == agenverse.cabins && agenverse.connected",
+          "group": "navigation@3"
+        },
+        {
+          "command": "agenverse.useThisFolder",
+          "when": "view == agenverse.cabins && agenverse.connected",
+          "group": "1_more@1"
+        },
+        {
+          "command": "agenverse.showLog",
+          "when": "view == agenverse.cabins && agenverse.connected",
+          "group": "1_more@2"
+        },
+        {
+          "command": "agenverse.reconnect",
+          "when": "view == agenverse.cabins",
+          "group": "9_connection@1"
+        },
+        {
+          "command": "agenverse.openWeb",
+          "when": "view == agenverse.cabins",
+          "group": "9_connection@2"
+        },
+        {
+          "command": "agenverse.setAccessToken",
+          "when": "view == agenverse.cabins",
+          "group": "9_connection@3"
+        },
+        {
+          "command": "agenverse.approveAll",
+          "when": "view == agenverse.inbox",
+          "group": "navigation@1"
+        },
+        {
+          "command": "agenverse.acceptAll",
+          "when": "view == agenverse.changes",
+          "group": "navigation@1"
+        },
+        {
+          "command": "agenverse.rejectAll",
+          "when": "view == agenverse.changes",
+          "group": "navigation@2"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "agenverse.newTask",
+          "when": "view == agenverse.cabins && viewItem =~ /^task (idle|finished)/",
+          "group": "inline@1"
+        },
+        {
+          "command": "agenverse.stopTask",
+          "when": "view == agenverse.cabins && viewItem =~ /^task running/",
+          "group": "inline@1"
+        },
+        {
+          "command": "agenverse.reviewChanges",
+          "when": "view == agenverse.cabins && viewItem =~ /^task review/",
+          "group": "inline@1"
+        },
+        {
+          "command": "agenverse.readReport",
+          "when": "view == agenverse.cabins && viewItem =~ /^task (finished|review)/",
+          "group": "1_report@1"
+        },
+        {
+          "command": "agenverse.showLog",
+          "when": "view == agenverse.cabins && viewItem =~ /^task (running|finished|review)/",
+          "group": "1_report@2"
+        },
+        {
+          "command": "agenverse.dismissTask",
+          "when": "view == agenverse.cabins && viewItem =~ /^task finished/",
+          "group": "2_manage@1"
+        },
+        {
+          "command": "agenverse.useThisFolder",
+          "when": "view == agenverse.cabins && viewItem =~ /^task (idle|finished)$/",
+          "group": "2_manage@2"
+        },
+        {
+          "command": "agenverse.approve",
+          "when": "view == agenverse.inbox && viewItem =~ /^approval risk-(read|writes)$/",
+          "group": "inline@1"
+        },
+        {
+          "command": "agenverse.reject",
+          "when": "view == agenverse.inbox && viewItem =~ /^approval/",
+          "group": "inline@2"
+        },
+        {
+          "command": "agenverse.showApproval",
+          "when": "view == agenverse.inbox && viewItem =~ /^approval/",
+          "group": "inline@0"
+        },
+        {
+          "command": "agenverse.answerQuestion",
+          "when": "view == agenverse.inbox && viewItem == question",
+          "group": "inline@1"
+        },
+        {
+          "command": "agenverse.acceptFile",
+          "when": "view == agenverse.changes && viewItem == changeFile",
+          "group": "inline@1"
+        },
+        {
+          "command": "agenverse.rejectFile",
+          "when": "view == agenverse.changes && viewItem == changeFile",
+          "group": "inline@2"
+        },
+        {
+          "command": "agenverse.acceptFile",
+          "when": "view == agenverse.changes && viewItem == changeFile",
+          "group": "1_decide@1"
+        },
+        {
+          "command": "agenverse.rejectFile",
+          "when": "view == agenverse.changes && viewItem == changeFile",
+          "group": "1_decide@2"
+        },
+        {
+          "command": "agenverse.acceptAll",
+          "when": "view == agenverse.changes && viewItem == changeTask",
+          "group": "inline@1"
+        },
+        {
+          "command": "agenverse.rejectAll",
+          "when": "view == agenverse.changes && viewItem == changeTask",
+          "group": "inline@2"
+        },
+        {
+          "command": "agenverse.promptSession",
+          "when": "view == agenverse.apps && viewItem == \"session idle\"",
+          "group": "inline@1"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "agenverse.acceptCurrentDiff",
+          "when": "isInDiffEditor && resourceScheme == agenverse-change",
+          "group": "navigation@1"
+        },
+        {
+          "command": "agenverse.rejectCurrentDiff",
+          "when": "isInDiffEditor && resourceScheme == agenverse-change",
+          "group": "navigation@2"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "agenverse.askAboutSelection",
+          "when": "editorHasSelection && agenverse.connected",
+          "group": "9_agenverse@1"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "AgenVerse",
+      "properties": {
+        "agenverse.notifications": {
+          "type": "string",
+          "enum": [
+            "all",
+            "needsYou",
+            "off"
+          ],
+          "enumDescriptions": [
+            "Tell me when an agent needs me and when a task finishes.",
+            "Only tell me when an agent needs me.",
+            "No pop-ups. The status bar and the views still update."
+          ],
+          "default": "all",
+          "description": "Which AgenVerse pop-up notifications to show."
+        },
+        "agenverse.defaultCabin": {
+          "type": "string",
+          "default": "",
+          "description": "Name of the cabin that receives tasks from Copilot Chat and the tools when you do not name one. Empty picks the cabin that works on the open folder, then any free cabin."
+        },
+        "agenverse.openOfficeOnTaskStart": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the 3D office when a task is started from the editor."
+        },
+        "agenverse.streamTaskLog": {
+          "type": "boolean",
+          "default": false,
+          "description": "Also stream every step of a task you start into an output channel."
+        },
+        "agenverse.dataDirectory": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "Where AgenVerse keeps its data, if it is not the default (`%LOCALAPPDATA%\\AgenVerse`, or `AGENVERSE_DATA_DIR`). The extension reads the access token and address from here."
+        },
+        "agenverse.serverUrl": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "Address of AgenVerse when it runs in a container. Must be `http://127.0.0.1:<port>`: the access token never leaves this computer. Normally empty."
+        },
+        "agenverse.websiteUrl": {
+          "type": "string",
+          "default": "https://agenverse.vercel.app/",
+          "scope": "machine",
+          "markdownDescription": "Address of the AgenVerse website: setup guide, updates and this extension. Defaults to https://agenverse.vercel.app/. Leave empty to use the AgenVerse app this editor is connected to."
+        }
+      }
+    },
+    "chatParticipants": [
+      {
+        "id": "agenverse.chat",
+        "name": "agenverse",
+        "fullName": "AgenVerse",
+        "description": "Hand work to your AgenVerse cabins and follow it",
+        "isSticky": false,
+        "commands": [
+          {
+            "name": "status",
+            "description": "What is the office doing right now?"
+          },
+          {
+            "name": "review",
+            "description": "Review the changes the agents made"
+          }
+        ]
+      }
+    ],
+    "languageModelTools": [
+      {
+        "name": "agenverse_list_cabins",
+        "tags": [
+          "agenverse"
+        ],
+        "toolReferenceName": "agenverseCabins",
+        "displayName": "List AgenVerse cabins",
+        "modelDescription": "Lists the AgenVerse cabins (teams of AI agents) and whether each is free or busy. Use it before starting a task.",
+        "userDescription": "See which AgenVerse cabins are free",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(organization)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        }
+      },
+      {
+        "name": "agenverse_start_task",
+        "tags": [
+          "agenverse"
+        ],
+        "toolReferenceName": "agenverseTask",
+        "displayName": "Start an AgenVerse task",
+        "modelDescription": "Hands a software task to an AgenVerse cabin. A Chief agent plans it and creates specialist agents that work on a copy of the project; the user reviews the changes afterwards. Use for larger tasks that benefit from several agents working in parallel. Returns immediately; follow progress with agenverse_task_status.",
+        "userDescription": "Hand a task to an AgenVerse cabin",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(zap)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "task": {
+              "type": "string",
+              "description": "The complete task, with every fact the agents need."
+            },
+            "cabin": {
+              "type": "string",
+              "description": "Optional cabin name. When omitted, the cabin that works on the open folder, or any free cabin, is used."
+            }
+          },
+          "required": [
+            "task"
+          ]
+        }
+      },
+      {
+        "name": "agenverse_task_status",
+        "tags": [
+          "agenverse"
+        ],
+        "toolReferenceName": "agenverseStatus",
+        "displayName": "AgenVerse task status",
+        "modelDescription": "Reports what an AgenVerse cabin is doing now, or the outcome if it finished, including whether the user has changes to review or requests to answer.",
+        "userDescription": "Check how an AgenVerse task is going",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(pulse)",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "cabin": {
+              "type": "string",
+              "description": "Optional cabin name. When omitted, every cabin with a task is reported."
+            }
+          }
+        }
+      }
+    ],
+    "walkthroughs": [
+      {
+        "id": "agenverse.start",
+        "title": "Get started with AgenVerse",
+        "description": "Connect, watch your agents work, and review what they change.",
+        "steps": [
+          {
+            "id": "connect",
+            "title": "Start AgenVerse",
+            "description": "The extension finds the running app on its own.\n[Reconnect](command:agenverse.reconnect)\n[Open the AgenVerse website](command:agenverse.openWeb)",
+            "media": {
+              "markdown": "media/walkthrough/connect.md"
+            },
+            "completionEvents": [
+              "onContext:agenverse.connected"
+            ]
+          },
+          {
+            "id": "office",
+            "title": "Open the office",
+            "description": "Watch every cabin and agent live.\n[Open the 3D office](command:agenverse.openOffice)",
+            "media": {
+              "markdown": "media/walkthrough/office.md"
+            },
+            "completionEvents": [
+              "onCommand:agenverse.openOffice"
+            ]
+          },
+          {
+            "id": "task",
+            "title": "Give it a task",
+            "description": "From here, from Copilot Chat with @agenverse, the website or your phone.\n[Quick task](command:agenverse.quickTask)",
+            "media": {
+              "markdown": "media/walkthrough/task.md"
+            },
+            "completionEvents": [
+              "onCommand:agenverse.quickTask"
+            ]
+          },
+          {
+            "id": "review",
+            "title": "Review the changes",
+            "description": "Accept or reject each file, with a native diff.\n[Review changes](command:agenverse.reviewChanges)",
+            "media": {
+              "markdown": "media/walkthrough/review.md"
+            },
+            "completionEvents": [
+              "onCommand:agenverse.reviewChanges"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

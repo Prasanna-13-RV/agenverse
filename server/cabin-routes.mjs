@@ -216,6 +216,11 @@ export async function handleCabinApi({ request, response, pathname, engine, cabi
     sendJson(response, 200, await engine.removeAgent(removeAgent[1], removeAgent[2]));
     return true;
   }
+  const changeFile = route(/^\/api\/missions\/([a-f0-9-]+)\/changes\/file$/);
+  if (changeFile && method === 'GET') {
+    sendJson(response, 200, await engine.getChangeFile(changeFile[1], new URL(request.url, 'http://local').searchParams.get('path')));
+    return true;
+  }
   const mission = route(/^\/api\/missions\/([a-f0-9-]+)(?:\/(stop|dismiss|changes|log))?$/);
   if (mission) {
     const [, id, action] = mission;

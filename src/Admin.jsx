@@ -3,6 +3,7 @@ import { api } from './api.js';
 import { PageHeader } from './Layout.jsx';
 
 export function AdminPage() {
+  const [mode, setMode] = useState(null);
   const [users, setUsers] = useState([]);
   const [email, setEmail] = useState('');
   const [message, setMessage] = useState('');
@@ -11,7 +12,15 @@ export function AdminPage() {
     const result = await api('/api/admin/users');
     setUsers(result.users);
   }, []);
-  useEffect(() => { void refresh().catch((error) => setMessage(error.message)); }, [refresh]);
+  useEffect(() => {
+    fetch('/api/auth/config').then((response) => response.json()).then((config) => {
+      setMode(config.mode);
+      if (config.mode === 'firebase') void refresh().catch((error) => setMessage(error.message));
+    }).catch(() => setMode('unknown'));
+  }, [refresh]);
+  if (mode === 'local') {
+    return <><PageHeader active="" /><main className="page"><h1>Administrator</h1><p className="lead">User approvals are managed when AgenVerse runs with Firebase sign-in (AGENVERSE_AUTH_MODE=firebase). This local office has a single access code and no user accounts to approve.</p></main></>;
+  }
 
   const approve = async (event) => {
     event.preventDefault();

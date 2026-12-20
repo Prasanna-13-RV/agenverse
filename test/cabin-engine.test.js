@@ -845,15 +845,19 @@ test('session follow-ups may run commands only when the owner allows it, and usa
     async script(session) {
       session.emit('assistant.usage', { inputTokens: 40, outputTokens: 2 });
       const permission = session.options.permissions.onRequest;
+      if (!allowedRun) return '## Outcome\nNo commands were allowed.';
       const pending = permission({ kind: 'shell', fullCommandText: './gradlew test' }, { requestId: 'cmd-1' });
       await until(() => engine.snapshot().approvals, (items) => items.length === 1, 'command approval');
       engine.decideApproval('cmd-1', 'approve');
-      assert.equal((await pending).kind, 'approve-once', 'every command waits for the owner');
+      // The SDK wraps the owner's decision in an attributed result; the decision itself is approve-once.
+      const decision = await pending;
+      assert.equal((decision.result ?? decision).kind, 'approve-once', 'every command waits for the owner');
       return '## Outcome\nTests pass.';
     },
   });
   client.rpc = { sessions: { async fork() { names.set('fork-x', 'fork'); return { sessionId: 'fork-x' }; } } };
   let allowed = true;
+  let allowedRun = true;
   engine.cabinStore.getSessionCommands = () => allowed;
   const external = { id: 'cmd-session-1', client: 'copilot-intellij', state: 'idle', cwd: folder, title: 'Tests' };
   const { id } = await engine.promptExternalSession(external, 'Run the tests');
@@ -864,7 +868,177 @@ test('session follow-ups may run commands only when the owner allows it, and usa
   assert.deepEqual(archived.usage, { sonnet: { input: 40, output: 2 } });
   assert.equal(archived.cabinName, `${basename(folder)} (Android Studio)`);
   allowed = false;
+  allowedRun = false;
   const second = await engine.promptExternalSession(external, 'Again');
   await until(() => engine.getMission(second.id), (mission) => mission.endedAt, 'follow-up without commands');
   assert.ok(!sessions[1].options.tools.availableTools.includes('powershell'));
+});
+
+test('an agent asked for out-of-scope work hands it to the Chief, who creates the right specialist', async (context) => {
+  let rejectedEmpty;
+  const { engine } = setup(context, {
+    async script(session) {
+      const name = session.options.name;
+      if (name.endsWith('Chief')) {
+        assert.match(session.options.systemMessage.content, /HAND-OFF REQUEST/);
+        assert.equal(tool(session, 'hand_off_to_chief'), undefined, 'hand-offs are addressed to the Chief, who does not need the tool');
+        const first = await tool(session, 'create_agent').handler({ role: 'Jira ticket analyst', task: 'Read ABC-1 and implement it', model: 'haiku', reason: 'Reading is cheap' });
+        assert.match(first, /HAND-OFF REQUESTS from Jira ticket analyst/);
+        assert.match(first, /Implement the refund endpoint/);
+        assert.match(first, /Suggested specialist: Backend developer/);
+        const second = await tool(session, 'create_agent').handler({ role: 'Refund API developer', task: 'Implement the refund endpoint', model: 'sonnet', reason: 'Needs real coding' });
+        assert.doesNotMatch(second, /HAND-OFF/, 'a hand-off is delivered once');
+        return `Done.\n${first}\n${second}`;
+      }
+      if (name.endsWith('Jira ticket analyst')) {
+        assert.match(session.options.systemMessage.content, /Scope: your role is "Jira ticket analyst"/);
+        rejectedEmpty = await tool(session, 'hand_off_to_chief').handler({ work: '', reason: 'x' });
+        const ack = await tool(session, 'hand_off_to_chief').handler({ work: 'Implement the refund endpoint', reason: 'I only read tickets', suggestedRole: 'Backend developer' });
+        assert.match(ack, /Hand-off recorded/);
+        return 'Ticket read; implementation handed off';
+      }
+      return 'Endpoint implemented';
+    },
+  });
+  const { id } = await engine.startMission('cabin-test', 'Complete ABC-1');
+  const mission = await until(() => engine.getMission(id), (value) => value.status === 'completed' && value.endedAt, 'hand-off task');
+  assert.match(rejectedEmpty, /Describe the work/);
+  assert.deepEqual(mission.agents.map((agent) => agent.role), ['Chief', 'Jira ticket analyst', 'Refund API developer']);
+  assert.equal(mission.agents[2].parentId, mission.agents[0].id, 'the implementer is the Chief\'s agent, not the analyst\'s');
+  assert.equal(mission.handoffs.length, 1);
+  assert.equal(mission.handoffs[0].status, 'with-chief');
+  assert.equal(mission.report.handoffs, 1);
+  assert.ok(mission.log.some((entry) => entry.kind === 'coordination' && /handed work to the Chief/.test(entry.text)));
+});
+
+test('work given directly to a finished agent that is not its job is taken over by the Chief', async (context) => {
+  const { engine, sessions } = setup(context, {
+    async script(session, prompt) {
+      const name = session.options.name;
+      if (name.endsWith('Chief')) {
+        if (!session.resumed) return `Chief v1: ${await tool(session, 'create_agent').handler({ role: 'Jira ticket analyst', task: 'Read ABC-1', model: 'haiku', reason: 'Simple' })}`;
+        assert.match(prompt, /Hand-off request/);
+        assert.match(prompt, /Implement ABC-1 in the app/);
+        const built = await tool(session, 'create_agent').handler({ role: 'ABC-1 developer', task: 'Implement ABC-1', model: 'sonnet', reason: 'Coding' });
+        return `Chief v2: ${built}`;
+      }
+      if (name.endsWith('Jira ticket analyst')) {
+        if (!session.resumed) return 'Ticket read';
+        await tool(session, 'hand_off_to_chief').handler({ work: 'Implement ABC-1 in the app', reason: 'Not a Jira task', suggestedRole: 'Developer' });
+        return 'Handed the implementation to the Chief';
+      }
+      return 'Implemented';
+    },
+  });
+  const { id } = await engine.startMission('cabin-test', 'Read ABC-1');
+  await until(() => engine.getMission(id), (value) => value.status === 'completed' && value.endedAt, 'first run');
+  const analyst = engine.getMission(id).agents[1];
+  await engine.continueMission(id, analyst.id, 'Please implement ABC-1 now');
+  const mission = await until(() => engine.getMission(id), (value) => value.status === 'completed' && value.endedAt && value.agents.length === 3, 'takeover');
+  assert.deepEqual(mission.agents.map((agent) => [agent.role, agent.state]), [['Chief', 'done'], ['Jira ticket analyst', 'done'], ['ABC-1 developer', 'done']]);
+  assert.equal(mission.agents[2].parentId, mission.agents[0].id);
+  assert.match(mission.summary, /Chief v2/);
+  assert.match(mission.summary, /Implemented/);
+  assert.equal(mission.handoffs[0].status, 'with-chief');
+  assert.equal(sessions.filter((entry) => entry.resumed).length, 2, 'the analyst and the Chief both resume their sessions');
+  assert.ok(engine.getLog(id).log.some((entry) => /Chief takes over 1 hand-off/.test(entry.text)));
+});
+
+test('an agent with a large task splits it into specifically named parallel helpers, down to the depth limit', async (context) => {
+  const seen = {};
+  const { engine } = setup(context, {
+    async script(session) {
+      const role = session.options.name.split(' · ').pop();
+      seen[role] = { create: Boolean(tool(session, 'create_agent')), handoff: Boolean(tool(session, 'hand_off_to_chief')), prompt: session.options.systemMessage.content };
+      const create = (spec) => tool(session, 'create_agent').handler({ model: 'haiku', reason: 'Independent slice', ...spec });
+      if (role === 'Chief') return `Chief: ${await create({ role: 'Refund feature lead', task: 'Build the refund feature', model: 'sonnet' })}`;
+      if (role === 'Refund feature lead') {
+        const parts = await Promise.all(['API', 'Database', 'UI'].map((slice) => create({ role: `Refund ${slice} developer`, task: `Build the ${slice}` })));
+        return `Merged:\n${parts.join('\n')}`;
+      }
+      if (role === 'Refund API developer') return `API ready: ${await create({ role: 'Refund API validation developer', task: 'Validate input' })}`;
+      return `${role} done`;
+    },
+  });
+  const { id } = await engine.startMission('cabin-test', 'Build refunds');
+  const mission = await until(() => engine.getMission(id), (value) => value.status === 'completed' && value.endedAt, 'split task');
+  assert.deepEqual(mission.agents.map((agent) => [agent.role, agent.depth]), [
+    ['Chief', 0], ['Refund feature lead', 1], ['Refund API developer', 2], ['Refund Database developer', 2], ['Refund UI developer', 2], ['Refund API validation developer', 3],
+  ]);
+  const byRole = (role) => mission.agents.find((agent) => agent.role === role);
+  assert.equal(byRole('Refund UI developer').parentId, byRole('Refund feature lead').id, 'helpers belong to the agent that split the work');
+  assert.match(seen['Refund feature lead'].prompt, /Split large work[\s\S]*specific role named after its slice/);
+  assert.equal(seen['Refund feature lead'].create, true);
+  assert.equal(seen['Refund API validation developer'].create, false, 'the depth limit stops further splitting');
+  assert.match(seen['Refund API validation developer'].prompt, /cannot create further agents/);
+  assert.ok(seen['Refund API validation developer'].handoff, 'every agent below the Chief can still hand work off');
+  assert.match(seen.Chief.prompt, /Name every agent after what it does/);
+});
+
+test('changes can be reviewed one file at a time, with the rest staying under review', async (context) => {
+  const folder = await mkdtemp(join(tmpdir(), 'agenverse-engine-perfile-'));
+  context.after(() => rm(folder, { recursive: true, force: true }));
+  for (const name of ['a.txt', 'c.txt', 'keep.txt']) await writeFile(join(folder, name), `${name} original\n`);
+  const { engine } = setup(context, {
+    config: cabin({ workspace: { mode: 'local', path: folder, paths: [folder] }, chiefMode: 'hands-on' }),
+    async script(session) {
+      const root = session.options.workingDirectory;
+      await writeFile(join(root, 'a.txt'), 'a.txt changed\n');
+      await writeFile(join(root, 'b.txt'), 'b.txt new\n');
+      await rm(join(root, 'c.txt'));
+      return 'Done';
+    },
+  });
+  const { id } = await engine.startMission('cabin-test', 'Edit files');
+  await until(() => engine.getMission(id).status, (status) => status === 'review', 'review');
+  assert.deepEqual((await engine.getChanges(id)).map((change) => [change.path, change.status]), [['a.txt', 'modified'], ['b.txt', 'added'], ['c.txt', 'deleted']]);
+
+  const modified = await engine.getChangeFile(id, 'a.txt');
+  assert.deepEqual([modified.status, modified.original, modified.staged], ['modified', 'a.txt original\n', 'a.txt changed\n']);
+  assert.deepEqual([(await engine.getChangeFile(id, 'b.txt')).original, (await engine.getChangeFile(id, 'c.txt')).staged], [null, null]);
+  await assert.rejects(engine.getChangeFile(id, 'keep.txt'), /not a pending change/, 'only pending files can be read');
+  await assert.rejects(engine.getChangeFile(id, '../outside.txt'), /not a pending change/);
+
+  const rejected = await engine.decideChanges(id, { decision: 'reject', paths: ['b.txt'] });
+  assert.deepEqual([rejected.state, rejected.remaining, rejected.reverted], ['pending', 2, ['b.txt']]);
+  assert.equal(engine.snapshot().cabins[0].changes, 2);
+  assert.deepEqual((await engine.getChanges(id)).map((change) => change.path), ['a.txt', 'c.txt']);
+
+  const accepted = await engine.decideChanges(id, { decision: 'approve', paths: ['a.txt'], keepRest: true });
+  assert.deepEqual([accepted.state, accepted.remaining, accepted.applied], ['pending', 1, ['a.txt']]);
+  assert.equal(await readFile(join(folder, 'a.txt'), 'utf8'), 'a.txt changed\n');
+  assert.equal(engine.getMission(id).status, 'review', 'still waiting on c.txt');
+
+  const last = await engine.decideChanges(id, { decision: 'reject', paths: ['c.txt'] });
+  assert.deepEqual([last.state, last.remaining], ['partial', 0]);
+  assert.equal(engine.getMission(id).status, 'completed');
+  assert.equal(engine.snapshot().cabins[0].changes, 0);
+  assert.equal(await readFile(join(folder, 'c.txt'), 'utf8'), 'c.txt original\n', 'a rejected deletion keeps the file');
+  await assert.rejects(readFile(join(folder, 'b.txt')), 'a rejected new file never reaches the project');
+  await assert.rejects(engine.decideChanges(id, { decision: 'approve', keepRest: true }), /no pending changes/);
+});
+
+test('rejecting a file adopts what is on disk now, so your own edits are never overwritten', async (context) => {
+  const folder = await mkdtemp(join(tmpdir(), 'agenverse-engine-edited-'));
+  context.after(() => rm(folder, { recursive: true, force: true }));
+  await writeFile(join(folder, 'a.txt'), 'original\n');
+  await writeFile(join(folder, 'b.txt'), 'b original\n');
+  const { engine } = setup(context, {
+    config: cabin({ workspace: { mode: 'local', path: folder, paths: [folder] }, chiefMode: 'hands-on' }),
+    async script(session) {
+      await writeFile(join(session.options.workingDirectory, 'a.txt'), 'agent version\n');
+      await writeFile(join(session.options.workingDirectory, 'b.txt'), 'agent b\n');
+      return 'Done';
+    },
+  });
+  const { id } = await engine.startMission('cabin-test', 'Edit');
+  await until(() => engine.getMission(id).status, (status) => status === 'review', 'review');
+  await writeFile(join(folder, 'a.txt'), 'my own edit\n'); // the owner edited the file while the agents worked
+  const first = await engine.decideChanges(id, { decision: 'reject', paths: ['a.txt'] });
+  assert.equal(first.remaining, 1);
+  assert.equal(await readFile(join(folder, 'a.txt'), 'utf8'), 'my own edit\n');
+  const second = await engine.decideChanges(id, { decision: 'approve', paths: ['b.txt'], keepRest: true });
+  assert.deepEqual([second.state, second.conflicts], ['partial', []]);
+  assert.equal(await readFile(join(folder, 'b.txt'), 'utf8'), 'agent b\n');
+  assert.equal(await readFile(join(folder, 'a.txt'), 'utf8'), 'my own edit\n');
 });

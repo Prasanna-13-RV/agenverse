@@ -21,6 +21,7 @@ import { CameraBridge } from './server/camera-bridge.mjs';
 import { windowsLock, windowsSleep } from './server/keep-awake.mjs';
 import { TelegramBot } from './server/telegram-bot.mjs';
 import { PushNotifier } from './server/push-notifier.mjs';
+import { IDE_API_VERSION, IdeAccess } from './server/ide-access.mjs';
 import { normalizeClaudeHook, PROVIDER_ADAPTERS } from './server/provider-adapters.mjs';
 import {
   checkClaudeCli,
@@ -65,6 +66,7 @@ async function getCatalog(force = false) {
   return value;
 }
 
+const ideAccess = await IdeAccess.open({ directory: getAppDataDirectory() });
 const stageRoot = join(getAppDataDirectory(), 'stages');
 const cabinStore = await CabinStore.open();
 const cabinEngine = new CabinEngine({ cabinStore, createClient: (options) => new CopilotClient(options), getCatalog, stageRoot });
@@ -421,6 +423,11 @@ function resolveRequest(pathname) {
   const relativePath = decodedPath === '/' ? 'index.html' : decodedPath.slice(1);
   if (appRoutePaths.has(`/${relativePath}`)) return resolve(distPath, 'index.html');
   if (relativePath === 'app.css') return resolve(rootPath, relativePath);
+  // Public, non-secret files the browser asks for before sign-in: the app manifest, icons and the editor extension download.
+  if (relativePath === 'manifest.webmanifest' || relativePath === 'downloads/agenverse.vsix' || relativePath.startsWith('icons/')) {
+    const file = resolve(distPath, relativePath);
+    return file.startsWith(`${distPath}${sep}`) ? file : null;
+  }
   if (!relativePath.startsWith('assets/') || !extname(relativePath)) return null;
   const file = resolve(distPath, relativePath);
   return file.startsWith(`${distPath}${sep}`) ? file : null;
@@ -492,13 +499,18 @@ async function handleRequest(request, response) {
   const hook = pathname === '/api/providers/hooks/claude' && request.method === 'POST';
   const publicFile = ['GET', 'HEAD'].includes(request.method)
     ? pathname === '/login.html' || pathname === '/app.css' || pathname === '/favicon.ico'
+      || pathname === '/manifest.webmanifest' || pathname === '/downloads/agenverse.vsix' || pathname.startsWith('/icons/')
       || pathname.startsWith('/assets/')
       || (devMode && (pathname.startsWith('/src/') || pathname.startsWith('/@') || pathname.startsWith('/node_modules/')))
     : false;
-  const context = firebaseAuth?.contextFor(request);
+  // Editor extensions (VS Code, ...) authenticate with the token in the data folder instead of a browser session.
+  const ideRequest = ideAccess.authorizes(request);
+  if (request.headers.authorization && !ideRequest) { sendJson(response, 401, { error: 'The editor access token was not accepted. Restart the extension so it reads the current token.' }); return; }
+  if (ideRequest && !ideAccess.allows(pathname, request.method)) { sendJson(response, 403, { error: 'Editor access covers tasks, cabins and reviews only.' }); return; }
+  const context = ideRequest ? null : firebaseAuth?.contextFor(request);
   if (context && context === remoteContext && context.expires <= Date.now()) await stopRelay();
-  const profile = firebaseAuth && !hook && !publicFile ? await firebaseAuth.session(request) : null;
-  const authenticated = firebaseAuth ? Boolean(profile) : localAuth.hasSession(request);
+  const profile = firebaseAuth && !hook && !publicFile && !ideRequest ? await firebaseAuth.session(request) : null;
+  const authenticated = ideRequest || (firebaseAuth ? Boolean(profile) : localAuth.hasSession(request));
   if (profile?.officeAccess && context && !remoteOffice && !relayStarting && Date.now() >= relayRetryAt) {
     // Bring the phone relay back after a listener failure without requiring a fresh desktop sign-in.
     relayRetryAt = Date.now() + 30_000;
@@ -510,7 +522,7 @@ async function handleRequest(request, response) {
     } else sendJson(response, 401, { error: 'Sign in to the local AgenVerse session.' });
     return;
   }
-  if (!hook && !['GET', 'HEAD'].includes(request.method) && !localAuth.sameOrigin(request)) {
+  if (!hook && !ideRequest && !['GET', 'HEAD'].includes(request.method) && !localAuth.sameOrigin(request)) {
     sendJson(response, 403, { error: 'A same-origin browser request is required.' });
     return;
   }
@@ -568,8 +580,12 @@ async function handleRequest(request, response) {
   }
   if (pathname === '/events' || pathname === '/api/cabins/stream') {
     openStreams.add(response);
-    const timer = firebaseAuth ? setTimeout(() => response.end(), 60_000) : null;
+    const timer = firebaseAuth && !ideRequest ? setTimeout(() => response.end(), 60_000) : null;
     response.on('close', () => { openStreams.delete(response); clearTimeout(timer); });
+  }
+  if (pathname === '/api/ide/hello' && request.method === 'GET') {
+    sendJson(response, 200, { app: 'agenverse', apiVersion: IDE_API_VERSION, authMode, relay: Boolean(remoteOffice), sessionCommands: cabinStore.getSessionCommands() });
+    return;
   }
   if (pathname === '/api/remote/camera/stream') {
     // Closed on logout like other streams, but not recycled every minute so a live view is not cut off.
@@ -672,6 +688,7 @@ if (devMode) {
 
 server.listen(port, bindHost, () => {
   console.log(`AgenVerse Office running at http://${host}:${port}`);
+  void ideAccess.announce({ url: `http://${host}:${port}`, authMode }).catch((error) => console.error('Editor connection file could not be written:', error.message));
   if (authMode === 'local') console.log(`AgenVerse local access code (keep private): ${localAuth.loginCode}`);
   else console.log('Firebase authentication is enabled for this local server.');
 });
@@ -685,6 +702,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
   process.once(signal, () => {
     void (async () => {
       await stopRelay();
+      await ideAccess.withdraw();
       await telegramBot?.notify('🔌 AgenVerse stopped on the laptop.');
       await Promise.all([cabinEngine.shutdown(), vite?.close(), telegramBot?.stop()]);
     })().finally(() => process.exit(0));

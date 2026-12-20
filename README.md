@@ -109,9 +109,23 @@ AgenVerse uses two phone channels with different jobs:
 
 After updating to this version, republish the Firestore rules: the relay now publishes `telegram` status fields and accepts the owner-only `telegram-link` / `telegram-unlink` commands.
 
+## VS Code extension
+
+`extensions/vscode` is the AgenVerse extension: the 3D office in an editor tab, cabins and agents, **Needs You**, native diffs with per-file **Accept** and **Reject**, an `@agenverse` chat participant and tools for Copilot, a status bar summary and notifications. It is a client of this app: tasks started in the editor also show on the website and the phone, and the other way round. See [extensions/vscode/README.md](extensions/vscode/README.md).
+
+Install page and download: <https://agenverse.vercel.app/install-vscode.html> (the `.vsix` is built into the website by `npm run package:extension`, which the Vercel build runs first; the desktop server also serves it at `/downloads/agenverse.vsix`). The extension opens <https://agenverse.vercel.app/> from its *Open the AgenVerse website* command and its first-run message; change that with the `agenverse.websiteUrl` setting.
+
+```
+npm install                      # here, then:
+cd extensions/vscode && npm install
+npm run build && npm run package    # creates agenverse-<version>.vsix; install it with "Extensions: Install from VSIX…"
+```
+
+**How it connects.** On start the server writes `ide-connection.json` (where it listens) and `ide-token` (a random secret, created once) into its data folder. The extension reads both, so there is no sign-in and nothing to copy. The token is sent only to `127.0.0.1` on this computer, as `Authorization: Bearer`. It allows tasks, cabins, approvals and reviews, never sign-in, administration, providers, sharing or settings, and works in both local and Firebase sign-in modes. To issue a new token, delete `ide-token` and restart. Set `AGENVERSE_DATA_DIR` as usual; the extension has a matching `agenverse.dataDirectory` setting.
+
 ## Docker
 
-The laptop backend can also run with `docker compose up -d --build` on your own machine (no paid server). Keep-awake, lock and sleep need Windows APIs, so they only work with `npm start` on the Windows host. See [docs/DOCKER.md](docs/DOCKER.md).
+The laptop backend can also run with `docker compose up -d --build` on your own machine (no paid server). The VS Code extension can connect to it: set `agenverse.serverUrl` to `http://127.0.0.1:<port>` and paste the container's `ide-token` with *AgenVerse: Set Access Token*. Keep-awake, lock and sleep need Windows APIs, so they only work with `npm start` on the Windows host. See [docs/DOCKER.md](docs/DOCKER.md).
 ### Requesting access
 
 Create a separate Firebase Email/Password account for the person who may request access. Put that account's UID in `REPLACE_WITH_REQUESTER_UID` in the rules. Share the deployed phone site's URL followed by `/#request-access`; the requester signs in with their own account and sends a request. The example rules allow that account to submit at most one request per minute. Extend the allowlist deliberately for additional requester accounts.

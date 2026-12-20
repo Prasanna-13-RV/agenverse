@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, MISSION_LABEL, shortModel } from './api.js';
+import { confirmAction } from './dialogs.js';
 import { useOfficeImages } from './office-images.js';
 import { externalCabins, externalCabinView } from './office-sessions.js';
 import { ReportCard } from './MissionReport.jsx';
@@ -106,18 +107,18 @@ export function CabinList({ state, sessions, selected, focusCabin, focusAgent, o
         <div className="actions">
           {!busy(cabin) && button(cabin, 'new', 'New task', () => openDock(cabin.id), { primary: true })}
           {running && chief && button(cabin, 'message', 'Message', () => focusAgent(chief.id), { title: 'Send the Chief an extra command for this same task' })}
-          {running && button(cabin, 'auto', cabin.autoMode ? 'Auto: on' : 'Auto: off', () => {
-            if (!cabin.autoMode && !window.confirm('Turn on auto mode for this task?\n\nMCP calls on this cabin\'s enabled servers (including ones that write, such as Jira comments or GitLab commits) are approved without asking. Tools that look destructive (delete, merge, approve, release…), commands and web access still ask you.')) return;
+          {running && button(cabin, 'auto', cabin.autoMode ? 'Auto: on' : 'Auto: off', async () => {
+            if (!cabin.autoMode && !await confirmAction('Turn on auto mode for this task?\n\nMCP calls on this cabin\'s enabled servers (including ones that write, such as Jira comments or GitLab commits) are approved without asking. Tools that look destructive (delete, merge, approve, release…), commands and web access still ask you.')) return;
             return api(`/api/missions/${cabin.missionId}/auto`, { method: 'POST', body: { enabled: !cabin.autoMode } });
           }, { on: cabin.autoMode, pressed: Boolean(cabin.autoMode), title: cabin.autoMode ? 'Agents are approved automatically (risky tools still ask). Click to ask for every approval again.' : 'Approve MCP calls automatically from now on (risky tools, commands and web access still ask).' })}
-          {running && button(cabin, 'stop', 'Stop', () => { if (window.confirm(`Stop the running task in ${cabin.name}? Agents are interrupted immediately.`)) return api(`/api/missions/${encodeURIComponent(cabin.missionId)}/stop`, { method: 'POST', body: {} }).then(() => toast('Stopping…')); }, { danger: true })}
+          {running && button(cabin, 'stop', 'Stop', async () => { if (await confirmAction(`Stop the running task in ${cabin.name}? Agents are interrupted immediately.`)) return api(`/api/missions/${encodeURIComponent(cabin.missionId)}/stop`, { method: 'POST', body: {} }).then(() => toast('Stopping…')); }, { danger: true })}
           {Boolean(cabin.changes) && !showReport && button(cabin, 'review', 'Review changes', () => openReview(cabin), { primary: true })}
           {finished && !cabin.changes && cabin.missionId && chief && button(cabin, 'continue', 'Continue', () => focusAgent(chief.id), { primary: true, title: 'Keep working in this cabin with the same Chief session' })}
           {finished && !cabin.changes && cabin.missionId && button(cabin, 'clear', 'Clear', () => api(`/api/missions/${cabin.missionId}/dismiss`, { method: 'POST', body: {} }), { title: 'Hide this finished task from the cabin (history and logs are kept)' })}
           <details className="more" onClick={(event) => event.stopPropagation()}><summary className="btn btn-small" aria-label={`More actions for ${cabin.name}`}>⋯</summary><div className="more-menu">
             <a className="btn btn-small" href={`/settings.html#${cabin.id}`}>Settings</a>
             {button(cabin, 'memory', 'Clear memory', async () => {
-              if (!window.confirm(`Permanently clear memory for ${cabin.name}?\n\nThis deletes its recorded task history, logs and recorded Copilot agent sessions. This cannot be undone. Cabin settings, skills, project files and external Jira/GitLab changes are not deleted.`)) return;
+              if (!await confirmAction(`Permanently clear memory for ${cabin.name}?\n\nThis deletes its recorded task history, logs and recorded Copilot agent sessions. This cannot be undone. Cabin settings, skills, project files and external Jira/GitLab changes are not deleted.`)) return;
               const result = await api(`/api/cabins/${encodeURIComponent(cabin.id)}/memory`, { method: 'DELETE' });
               toast(`Cleared ${result.clearedMissions} task(s); processed ${result.clearedSessions} recorded session(s).`);
             }, { danger: true, disabled: busy(cabin), title: busy(cabin) ? 'Stop the task and resolve its staged changes first' : 'Permanently delete recorded task history and agent sessions' })}
@@ -152,7 +153,7 @@ function SessionCabins({ state, sessions, selected, focusCabin, openReview, open
           onOpen={() => openReport(asCabin)} onReview={task.changes ? () => openReview(asCabin) : null} />}
         {view.promptable && <SessionPrompt view={view} toast={toast} compact />}
         <div className="actions">
-          {taskRunning && <button className="btn btn-small btn-danger" type="button" onClick={(event) => { event.stopPropagation(); if (window.confirm(`Stop AgenVerse's follow-up in ${view.name}?`)) api(`/api/missions/${encodeURIComponent(task.missionId)}/stop`, { method: 'POST', body: {} }).then(() => toast('Stopping…'), (error) => toast(error.message, 'error')); }}>Stop follow-up</button>}
+          {taskRunning && <button className="btn btn-small btn-danger" type="button" onClick={async (event) => { event.stopPropagation(); if (await confirmAction(`Stop AgenVerse's follow-up in ${view.name}?`)) api(`/api/missions/${encodeURIComponent(task.missionId)}/stop`, { method: 'POST', body: {} }).then(() => toast('Stopping…'), (error) => toast(error.message, 'error')); }}>Stop follow-up</button>}
           {taskFinished && !task.changes && <button className="btn btn-small" type="button" onClick={(event) => { event.stopPropagation(); api(`/api/missions/${encodeURIComponent(task.missionId)}/dismiss`, { method: 'POST', body: {} }).catch((error) => toast(error.message, 'error')); }}>Clear</button>}
           <button className="btn btn-small" type="button" onClick={(event) => { event.stopPropagation(); showSessions(session.id); }}>Recent activity</button>
         </div>
@@ -183,7 +184,7 @@ export function TaskDock({ state, dock, close, focusCabin, showLive, toast }) {
       : cabin.workspace.mode === 'none' && !servers.length ? 'This cabin has no MCP servers or project folder, so its agents can only produce text answers.' : '');
   useEffect(() => {
     if (!dock) return;
-    setId(dock.id); setMessage('');
+    setId(dock.id); setMessage(''); if (dock.text) setRequest(dock.text);
     form.current?.querySelector('textarea')?.focus();
   }, [dock]);
   const submit = async (event) => {

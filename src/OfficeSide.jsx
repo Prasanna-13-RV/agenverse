@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api, formatTokens, MISSION_LABEL, shortModel, STATE_LABEL, timeAgo } from './api.js';
+import { confirmAction } from './dialogs.js';
 import { useOfficeImages } from './office-images.js';
 import { ImageInput, SessionPrompt } from './OfficeCabins.jsx';
 import { clientLabel, externalCabins, externalCabinView, folderOf } from './office-sessions.js';
@@ -39,11 +40,11 @@ function Inbox({ state, focusAgent, toast }) {
   const decideAll = async (decision) => {
     const list = state.approvals.map((item) => `• ${item.role}: ${item.title}`).slice(0, 12).join('\n');
     const text = decision === 'approve' ? `Approve all ${state.approvals.length} pending requests once?\n\n${list}${state.approvals.length > 12 ? '\n…' : ''}\n\nThis includes anything that writes data or runs commands.` : `Reject all ${state.approvals.length} pending requests?`;
-    if (!window.confirm(text)) return;
+    if (!await confirmAction(text)) return;
     try { const result = await api('/api/cabin-approvals', { method: 'POST', body: { decision } }); toast(`${decision === 'approve' ? 'Approved' : 'Rejected'} ${result.decided} request${result.decided === 1 ? '' : 's'}.`); } catch (error) { toast(error.message, 'error'); }
   };
   const auto = async () => {
-    if (!window.confirm('Turn on auto mode for the running task(s)?\n\nMCP calls on enabled servers will be approved automatically from now on, including ones that write. Destructive-looking tools (delete, merge, approve, release…), commands and web access still ask.')) return;
+    if (!await confirmAction('Turn on auto mode for the running task(s)?\n\nMCP calls on enabled servers will be approved automatically from now on, including ones that write. Destructive-looking tools (delete, merge, approve, release…), commands and web access still ask.')) return;
     try { for (const id of new Set(state.approvals.map((item) => item.missionId))) await api(`/api/missions/${encodeURIComponent(id)}/auto`, { method: 'POST', body: { enabled: true } }); toast('Auto mode is on.'); } catch (error) { toast(error.message, 'error'); }
   };
   return <div id="view-inbox">
@@ -90,7 +91,7 @@ function Agent({ state, selectedAgent, focusAgent, showLogs, toast, stopMission 
   };
   const remove = async () => {
     const warning = agent.isChief ? 'Removing the Chief stops the entire task and removes its agents from the cabin.' : 'Any agents delegated by this agent will also be stopped and removed.';
-    if (!window.confirm(`Remove ${agent.role}? ${warning}\n\nThe task history and logs will be kept.`)) return;
+    if (!await confirmAction(`Remove ${agent.role}? ${warning}\n\nThe task history and logs will be kept.`)) return;
     try { await api(`/api/missions/${encodeURIComponent(cabin.missionId)}/agents/${encodeURIComponent(agent.id)}`, { method: 'DELETE' }); toast('Agent removal requested. The task log is kept.'); } catch (error) { toast(error.message, 'error'); }
   };
   return <div id="view-agent"><div className="who" style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '10px 0 4px' }}><span className="dot" data-state={agent.state} /><h3>{agent.role}</h3><span className="chip">{STATE_LABEL[agent.state] || agent.state}</span></div>

@@ -1,0 +1,92 @@
+/* Makes the AgenVerse office look native in VS Code: colours, fonts and controls follow the active theme. */
+:root {
+  color-scheme: light dark;
+  font-family: var(--vscode-font-family);
+  --bg: var(--vscode-editor-background);
+  --panel: color-mix(in srgb, var(--vscode-sideBar-background, var(--vscode-editor-background)) 92%, transparent);
+  --panel-solid: var(--vscode-sideBar-background, var(--vscode-editor-background));
+  --raised: var(--vscode-editorWidget-background, var(--vscode-editor-background));
+  --text: var(--vscode-foreground);
+  --cream: var(--vscode-editor-foreground, var(--vscode-foreground));
+  --muted: var(--vscode-descriptionForeground);
+  --faint: color-mix(in srgb, var(--vscode-descriptionForeground) 75%, transparent);
+  --brass: var(--vscode-button-background);
+  --brass-strong: var(--vscode-textLink-foreground);
+  --line: var(--vscode-panel-border, var(--vscode-widget-border, rgba(128, 128, 128, .35)));
+  --idle: var(--vscode-descriptionForeground);
+  --working: var(--vscode-charts-green, #79bf83);
+  --waiting: var(--vscode-charts-yellow, #e8b34f);
+  --done: var(--vscode-testing-iconPassed, #9fc6b0);
+  --failed: var(--vscode-charts-red, #e27b72);
+  --review: var(--vscode-charts-purple, #a79fd6);
+  --radius: 6px;
+  --shadow: 0 8px 24px rgba(0, 0, 0, .32);
+}
+body { background: var(--vscode-editor-background); color: var(--vscode-foreground); font-family: var(--vscode-font-family); font-size: var(--vscode-font-size, 13px); padding: 0; }
+.stage { background: var(--vscode-editor-background); }
+.scene canvas { background: #11151b; }
+.brand small { display: none; }
+
+.btn { border-radius: 4px; border-color: transparent; background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); font-weight: 500; }
+.btn:hover:not(:disabled) { background: var(--vscode-button-secondaryHoverBackground); border-color: transparent; }
+.btn-primary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+.btn-primary:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); }
+.btn-danger { color: var(--vscode-errorForeground); border-color: color-mix(in srgb, var(--vscode-errorForeground) 55%, transparent); background: transparent; }
+.btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--vscode-errorForeground) 16%, transparent); border-color: var(--vscode-errorForeground); }
+.btn-on { background: color-mix(in srgb, var(--vscode-charts-green, #79bf83) 22%, transparent); color: var(--vscode-foreground); }
+input[type="text"], input[type="search"], input[type="email"], input[type="url"], input[type="password"], select, textarea { background: var(--vscode-input-background); color: var(--vscode-input-foreground); border: 1px solid var(--vscode-input-border, var(--line)); border-radius: 3px; font-family: inherit; }
+input::placeholder, textarea::placeholder { color: var(--vscode-input-placeholderForeground); }
+:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+kbd { border-color: var(--line); color: var(--muted); }
+.chip { border-color: var(--line); }
+.count { background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); }
+.panel, .dock, .sheet, .toast { border-color: var(--line); }
+.cabin-card, .inbox-item, .ext-card, .message-box, .report-card { border-color: var(--line); }
+.cabin-card:hover { background: var(--vscode-list-hoverBackground); }
+.notice { background: color-mix(in srgb, var(--vscode-foreground) 6%, transparent); color: var(--vscode-foreground); }
+.log-entry .detail, .inbox-item .detail, .result-box { background: var(--vscode-textCodeBlock-background); color: var(--vscode-foreground); }
+.tab[aria-selected="true"] { color: var(--vscode-foreground); border-bottom-color: var(--vscode-focusBorder); }
+.agent-row:hover, .agent-row[aria-current="true"] { background: var(--vscode-list-hoverBackground); }
+.load-message { background: var(--panel-solid); color: var(--vscode-foreground); border: 1px solid var(--line); }
+.topbar { background: linear-gradient(180deg, color-mix(in srgb, var(--vscode-editor-background) 92%, transparent), transparent); }
+
+.connection-card { position: absolute; z-index: 20; left: 50%; top: 50%; transform: translate(-50%, -50%); display: grid; justify-items: center; gap: 8px; width: min(420px, calc(100% - 32px)); padding: 28px 24px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-solid); box-shadow: var(--shadow); text-align: center; }
+.connection-card h2 { font-size: 16px; font-weight: 600; }
+.connection-card p { color: var(--muted); }
+.connection-card .hint { color: var(--vscode-foreground); }
+.connection-card .row { margin-top: 6px; }
+.connection-icon { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: color-mix(in srgb, var(--vscode-foreground) 10%, transparent); font-size: 22px; }
+
+/* Colours that the browser app fixes for a dark page now follow the editor theme, so light themes stay readable. */
+.approve-bar { background: color-mix(in srgb, var(--vscode-charts-purple, #a79fd6) 14%, var(--vscode-editor-background)); border-color: color-mix(in srgb, var(--vscode-charts-purple, #a79fd6) 55%, transparent); color: var(--vscode-foreground); }
+.report-attention { color: var(--vscode-charts-yellow, #e8b34f); }
+.notice[data-tone="error"] { border-color: color-mix(in srgb, var(--vscode-errorForeground) 55%, transparent); color: var(--vscode-errorForeground); }
+.notice[data-tone="warn"] { border-color: color-mix(in srgb, var(--vscode-charts-yellow, #e8b34f) 55%, transparent); color: var(--vscode-foreground); }
+.notice[data-tone="ok"] { border-color: color-mix(in srgb, var(--vscode-charts-green, #79bf83) 55%, transparent); color: var(--vscode-foreground); }
+.risk[data-risk="command"], .risk[data-risk="writes"], .risk[data-risk="network"] { background: color-mix(in srgb, var(--vscode-errorForeground) 16%, transparent); color: var(--vscode-errorForeground); }
+.risk[data-risk="read"] { background: color-mix(in srgb, var(--vscode-charts-green, #79bf83) 18%, transparent); color: var(--vscode-foreground); }
+.agent-row[data-state="working"] .activity { color: var(--vscode-charts-green, #79bf83); }
+.agent-row[data-state="waiting"] .activity { color: var(--vscode-charts-yellow, #e8b34f); }
+.log-entry[data-kind="error"] .log-text, .log-entry[data-kind="error"] .log-icon { color: var(--vscode-errorForeground); }
+.log-entry[data-kind="mcp"] .log-text { color: var(--vscode-textLink-foreground); }
+.log-entry[data-kind="owner"] .log-text, .log-entry[data-kind="approval"] .log-text, .log-entry[data-kind="question"] .log-text { color: var(--vscode-charts-yellow, #e8b34f); }
+.log-entry[data-kind="agent"] .log-text, .log-entry[data-kind="coordination"] .log-text { color: var(--vscode-charts-green, #79bf83); }
+.log-icon { color: var(--vscode-textLink-foreground); }
+.toast { background: var(--vscode-notifications-background, var(--panel-solid)); color: var(--vscode-notifications-foreground, var(--vscode-foreground)); }
+.cost[data-cost] { color: var(--vscode-foreground); }
+.chat-process, .chat-bubble { color: var(--vscode-foreground); }
+.chip[data-state="working"], .chip[data-state="running"] { color: var(--vscode-foreground); }
+.brass, .eyebrow { color: var(--faint); }
+.report-text h4, .report-section { color: var(--vscode-textLink-foreground); }
+
+/* A solid top bar, like an editor header. The 3D floor is always dark, so a see-through bar would look wrong in light themes. */
+@media (min-width: 901px) {
+  .topbar { padding: 8px 14px; background: var(--panel-solid); border-bottom: 1px solid var(--line); }
+  .scene, .pins { top: 53px; }
+  .panel { top: 63px; }
+  .panel-handle { top: 71px; }
+}
+@media (max-width: 900px) { .topbar { background: var(--panel-solid); border-bottom: 1px solid var(--line); } }
+
+/* Nothing to list while the editor is not connected, so only the connection card is shown. */
+body.disconnected .panel, body.disconnected .panel-handle, body.disconnected .top-actions { display: none; }

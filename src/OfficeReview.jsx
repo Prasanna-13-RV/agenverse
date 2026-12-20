@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from './api.js';
+import { confirmAction } from './dialogs.js';
 
 export function Review({ cabin, close, toast }) {
   const [changes, setChanges] = useState([]);
@@ -23,8 +24,8 @@ export function Review({ cabin, close, toast }) {
     window.addEventListener('keydown', handler); return () => window.removeEventListener('keydown', handler);
   }, [close]);
   const decide = async (decision) => {
-    if (decision === 'reject' && !window.confirm('Discard all staged changes? Your project folder will not be modified.')) return;
-    if (decision === 'approve' && !window.confirm(`Apply ${selected.length} file change${selected.length === 1 ? '' : 's'} to the original project folder(s)?`)) return;
+    if (decision === 'reject' && !await confirmAction('Discard all staged changes? Your project folder will not be modified.')) return;
+    if (decision === 'approve' && !await confirmAction(`Apply ${selected.length} file change${selected.length === 1 ? '' : 's'} to the original project folder(s)?`)) return;
     setPending(true);
     try {
       const result = await api(`/api/missions/${encodeURIComponent(cabin.missionId)}/changes`, { method: 'POST', body: decision === 'approve' ? { decision, paths: selected } : { decision } });

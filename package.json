@@ -12,7 +12,8 @@
     "build": "vite build",
     "build:remote": "vite build --mode remote",
     "pretest": "npm run build",
-    "test": "node --test"
+    "test": "node --test \"test/*.test.js\"",
+    "package:extension": "node scripts/package-extension.mjs"
   },
   "dependencies": {
     "@microsoft/copilot-sdk": "^2.0.6",

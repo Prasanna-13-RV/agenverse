@@ -5,7 +5,10 @@ services:
     build: .
     image: agenverse-office
     restart: unless-stopped
-    env_file: .env
+    env_file:
+      # Optional: the server starts without it (local access code); Firebase and Telegram settings go here.
+      - path: .env
+        required: false
     environment:
       AGENVERSE_BIND_HOST: 0.0.0.0
       AGENVERSE_DATA_DIR: /data
@@ -21,6 +24,12 @@ services:
       - ${COPILOT_HOME_DIR:-~/.copilot}:/copilot
       # Folders the agents may work in. Change the left side to your projects folder.
       - ${AGENVERSE_WORKSPACE_DIR:-./workspace}:/workspace
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4173/login.html').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
 
 volumes:
   agenverse-data:

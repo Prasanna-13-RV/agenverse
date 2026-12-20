@@ -652,6 +652,15 @@ export function HelpPage() {
       <PageHeader active="help" />
       <main className="page">
         <h1>Using AgenVerse</h1>
+        <section className="section" aria-labelledby="vscode-title"><h2 id="vscode-title">Use AgenVerse in VS Code</h2>
+          <p>Watch your cabins work in a 3D office inside the editor, review their changes with the editor&apos;s own diff view, and hand them tasks from Copilot Chat with <code>@agenverse</code>.</p>
+          <ol>
+            <li>Download the extension: <a href="/downloads/agenverse.vsix" download>agenverse.vsix</a>.</li>
+            <li>In VS Code, open the Extensions view, choose <strong>⋯ → Install from VSIX…</strong> and pick the file.</li>
+            <li>Keep this AgenVerse running on this computer. The extension connects by itself; click <strong>AgenVerse</strong> in the status bar to check.</li>
+          </ol>
+          <p className="activity">The extension reads a token that only your Windows user can open, and talks to this computer only. Remove the <code>ide-token</code> file and restart AgenVerse to issue a new one.</p>
+        </section>
         <p className="lead">A cabin is a team with a Chief and any agents it delegates work to. Copilot is currently the only provider that can run tasks.</p>
         <section className="section"><h2>Get started</h2><ol>
           <li>In <a href="/settings.html">Settings</a>, check Copilot, choose the Chief model and enable the MCP servers your cabin needs. Select local folders, GitLab, or both under “Where may agents make changes?”. Folders cannot overlap. GitLab also requires an enabled GitLab MCP server.</li>

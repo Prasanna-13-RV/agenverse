@@ -318,3 +318,70 @@ export async function applyChanges(stage, selectedPaths) {
   }
   return result;
 }
+
+// ----- reviewing one file at a time (editor extensions) -----
+
+function splitFolder(stage, path) {
+  if (!stage.folders || stage.folders.length <= 1) return { child: stage, rel: path };
+  const folder = stage.folders.find((entry) => path.startsWith(`${entry.prefix}/`));
+  if (!folder) throw failure('That file is not part of the staged folders.', 404);
+  return { child: { ...folder, root: join(stage.root, folder.prefix) }, rel: path.slice(folder.prefix.length + 1), folder };
+}
+
+async function persistManifest(stage) {
+  if (!stage.base) return;
+  const folders = stage.folders || [{ source: stage.source, prefix: '', manifest: stage.manifest, totals: stage.totals }];
+  await writeFile(join(stage.base, 'manifest.json'), JSON.stringify({ folders, totals: stage.totals }), 'utf8');
+}
+
+const FILE_VIEW_BYTES = 1_000_000;
+
+// Before and after text of one changed file, for a side-by-side editor. `original` is what is on disk now (what Apply
+// compares against), `staged` is the agents' version. Binary or very large files come back without text.
+export async function readChangeFiles(stage, path) {
+  const { child, rel } = splitFolder(stage, path);
+  const staged = resolve(child.root, ...rel.split('/'));
+  const original = resolve(child.source, ...rel.split('/'));
+  if (!isInside(child.root, staged) || !isInside(child.source, original)) throw failure('That path is outside the staged folder.');
+  const [after, before] = await Promise.all([
+    readFile(staged).catch((error) => (error.code === 'ENOENT' ? null : Promise.reject(error))),
+    readFile(original).catch((error) => (error.code === 'ENOENT' ? null : Promise.reject(error))),
+  ]);
+  const known = child.manifest?.[rel];
+  const status = !after ? 'deleted' : known ? 'modified' : 'added';
+  const binary = Boolean((after && looksBinary(after)) || (before && looksBinary(before)));
+  const tooLarge = Boolean((after && after.length > FILE_VIEW_BYTES) || (before && before.length > FILE_VIEW_BYTES));
+  const text = binary || tooLarge ? { original: null, staged: null } : { original: before ? before.toString('utf8') : null, staged: after ? after.toString('utf8') : null };
+  return { path, status, binary, tooLarge, ...text };
+}
+
+// Rejects individual files: the staged copy goes back to what is on disk now, so the file stops being a change.
+// Reverting adopts the current disk state as the new baseline; a later Apply cannot overwrite your own edits.
+export async function revertChanges(stage, selectedPaths) {
+  const result = { reverted: [], skipped: [] };
+  const pending = new Set((await listChanges(stage)).map((change) => change.path));
+  for (const path of selectedPaths) {
+    if (!pending.has(path)) { result.skipped.push({ path, reason: 'Not a pending change.' }); continue; }
+    try {
+      const { child, rel } = splitFolder(stage, path);
+      const staged = resolve(child.root, ...rel.split('/'));
+      const original = resolve(child.source, ...rel.split('/'));
+      if (!isInside(child.root, staged) || !isInside(child.source, original)) throw failure('That path is outside the staged folder.');
+      await assertNoLinkedParents(child.source, original);
+      const current = await readFile(original).catch((error) => (error.code === 'ENOENT' ? null : Promise.reject(error)));
+      if (current) {
+        await mkdir(dirname(staged), { recursive: true });
+        await writeFile(staged, current);
+        child.manifest[rel] = { sha256: hashBuffer(current), size: current.length };
+      } else {
+        await rm(staged, { force: true });
+        delete child.manifest[rel];
+      }
+      result.reverted.push(path);
+    } catch (error) {
+      result.skipped.push({ path, reason: error.status ? error.message : 'The file could not be restored.' });
+    }
+  }
+  if (result.reverted.length) await persistManifest(stage);
+  return result;
+}

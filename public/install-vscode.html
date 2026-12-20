@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgenVerse for VS Code</title>
+<meta name="description" content="Install the AgenVerse extension for VS Code: watch your AI agents work in a 3D office and review their changes in the editor.">
+<link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+<style>
+  :root { color-scheme: dark; --bg: #14191e; --panel: #1c2327; --text: #e9e4da; --muted: #a3acab; --brass: #e0b66e; --line: rgba(244, 234, 220, .14); }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--text); font: 16px/1.6 "Segoe UI", system-ui, sans-serif; }
+  main { max-width: 680px; margin: 0 auto; padding: 48px 20px 64px; }
+  h1 { font-size: 30px; letter-spacing: -.5px; margin: 0 0 8px; }
+  h2 { font-size: 18px; margin: 32px 0 8px; color: var(--brass); }
+  p, li { color: var(--text); }
+  .lead { color: var(--muted); margin: 0 0 24px; }
+  .card { padding: 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+  .button { display: inline-block; padding: 12px 20px; border-radius: 10px; background: #7a5d36; color: #fff7e8; text-decoration: none; font-weight: 600; }
+  .button:hover { background: #91703f; }
+  ol { padding-left: 22px; }
+  li + li { margin-top: 8px; }
+  code { padding: 1px 6px; border-radius: 5px; background: rgba(255, 255, 255, .08); font: 14px ui-monospace, Consolas, monospace; }
+  .note { color: var(--muted); font-size: 14px; }
+  a { color: var(--brass); }
+</style>
+</head>
+<body>
+<main>
+  <p class="note">AgenVerse</p>
+  <h1>AgenVerse for VS Code</h1>
+  <p class="lead">Watch your cabins of AI agents work in a 3D office inside the editor, hand them tasks from Copilot Chat, and review their changes with VS Code&apos;s own diff view before anything touches your project.</p>
+
+  <div class="card">
+    <p><a class="button" href="/downloads/agenverse.vsix" download>Download the extension (.vsix)</a></p>
+    <p class="note">Works with VS Code 1.100 or newer and GitHub Copilot.</p>
+  </div>
+
+  <h2>Install</h2>
+  <ol>
+    <li>Download the file above.</li>
+    <li>In VS Code, open the Extensions view, choose <strong>⋯ → Install from VSIX…</strong> and pick the downloaded file.</li>
+    <li>Start AgenVerse on your computer (<code>npm start</code> in its folder, or <code>docker compose up -d</code>).</li>
+    <li>Click <strong>AgenVerse</strong> in the VS Code status bar. It connects by itself, with no sign-in to copy.</li>
+  </ol>
+
+  <h2>Privacy</h2>
+  <p>The extension talks only to AgenVerse on your own computer (<code>127.0.0.1</code>). It reads an access token that only your Windows user can open. The token lets the extension start tasks and review changes; it cannot sign in, change settings or manage users. Delete the <code>ide-token</code> file in AgenVerse&apos;s data folder and restart AgenVerse to issue a new one.</p>
+
+  <h2>Help</h2>
+  <p>The setup guide and updates are on the <a href="/">AgenVerse website</a>. Problems with the extension: the status bar item explains what is missing, and <strong>AgenVerse: Reconnect</strong> retries.</p>
+</main>
+</body>
+</html>
