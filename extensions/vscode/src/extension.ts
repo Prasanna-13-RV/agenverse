@@ -20,6 +20,7 @@ import { Notifier } from './ui/notifier.ts';
 import { OfficePanel } from './ui/officePanel.ts';
 import { StatusBar } from './ui/statusBar.ts';
 import { registerTools } from './ui/tools.ts';
+import { registerUriHandler } from './ui/uriHandler.ts';
 
 let store: OfficeStore | undefined;
 
@@ -88,6 +89,7 @@ export function activate(context: vscode.ExtensionContext): AgenVerseApi {
     ...registerCommands({ store: officeStore, office, review, flows, logs, secrets: context.secrets }),
     registerChat(context, officeStore),
     ...registerTools(officeStore),
+    registerUriHandler({ office, flows }),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration(`${SECTION}.dataDirectory`) || event.affectsConfiguration(`${SECTION}.serverUrl`)) void officeStore.reconnect();
     }),

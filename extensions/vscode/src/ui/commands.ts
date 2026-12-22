@@ -13,6 +13,7 @@ import type { TaskLogs } from './logStream.ts';
 import type { OfficePanel } from './officePanel.ts';
 import { reportMarkdown } from './reportDocument.ts';
 import { openWebsite } from './welcome.ts';
+import { reviewAndRefactorFile } from './refactor.ts';
 import type { ReportInput } from './reportDocument.ts';
 
 export interface CommandDeps {
@@ -169,6 +170,7 @@ export function registerCommands(deps: CommandDeps): vscode.Disposable[] {
     }),
     register('agenverse.openSettings', () => vscode.commands.executeCommand('workbench.action.openSettings', '@ext:agenverse.agenverse')),
     register('agenverse.openWeb', () => openWebsite(store)),
+    register('agenverse.refactorFile', (target?: vscode.Uri) => reviewAndRefactorFile({ store, flows }, target instanceof vscode.Uri ? target : undefined)),
   ];
 
   /** Accept or Reject from the editor toolbar of a diff the user is looking at. */

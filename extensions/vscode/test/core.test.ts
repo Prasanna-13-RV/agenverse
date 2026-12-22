@@ -167,7 +167,7 @@ test('the store explains setup problems instead of retrying blindly', async () =
 
 // ---- helpers that decide what is sent to the server and what is shown to the user ----
 import { formatLogLine } from '../src/core/log.ts';
-import { fitPrompt, MAX_PROMPT, parseTarget } from '../src/core/prompts.ts';
+import { fitPrompt, MAX_PROMPT, parseTarget, refactorPrompt, relativeInside } from '../src/core/prompts.ts';
 import { isAllowedRpc } from '../src/shared/protocol.ts';
 import { reportMarkdown } from '../src/ui/reportDocument.ts';
 
@@ -240,4 +240,22 @@ test('keep-alive comments count as proof the connection is alive', async () => {
   controllerRef?.close();
   await done;
   assert.equal(seen.length, 1);
+});
+
+test('a file is found inside its project folder, whatever the slashes or case, and never outside it', () => {
+  assert.equal(relativeInside('C:\\Work\\App', 'C:\\Work\\App\\src\\Main.kt'), 'src/Main.kt');
+  assert.equal(relativeInside('c:/work/app/', 'C:/Work/App/a.ts'), 'a.ts');
+  assert.equal(relativeInside('C:\\Work\\App', 'C:\\Work\\App2\\x.kt'), null, 'a sibling folder with the same prefix is not inside');
+  assert.equal(relativeInside('C:\\Work\\App', 'C:\\Work\\App'), null, 'the folder itself is not a file inside it');
+  assert.equal(relativeInside('C:\\Work\\App', 'C:\\Other\\x.kt'), null);
+  assert.equal(relativeInside('C:\\Work\\App', 'C:\\Work\\App\\..\\secret.txt'), null, 'parent references are refused');
+});
+
+test('the refactoring task names the file, asks for a full read, and stays inside the prompt limit', () => {
+  const prompt = refactorPrompt('src/Main.kt', 'App');
+  assert.match(prompt, /"src\/Main\.kt" in the project folder "App"/);
+  assert.match(prompt, /Read the whole file first/);
+  assert.match(prompt, /without changing behaviour or any public name/);
+  assert.match(prompt, /doc comment for every exported or public item/);
+  assert.ok(prompt.length < MAX_PROMPT);
 });

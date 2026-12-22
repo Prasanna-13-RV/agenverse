@@ -28,7 +28,8 @@
     "workspace"
   ],
   "activationEvents": [
-    "onStartupFinished"
+    "onStartupFinished",
+    "onUri"
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -38,7 +39,8 @@
     "watch": "node esbuild.mjs --watch",
     "test": "node --test \"test/**/*.test.ts\"",
     "package": "npm run build && vsce package --no-dependencies --allow-missing-repository --skip-license",
-    "test:integration": "node test/integration/run.mjs"
+    "test:integration": "node test/integration/run.mjs",
+    "dev": "npm run build:host && npm run build:webview && code --extensionDevelopmentPath=."
   },
   "devDependencies": {
     "@types/node": "24.19.5",
@@ -279,6 +281,12 @@
         "command": "agenverse.openDiff",
         "title": "Open Diff",
         "category": "AgenVerse"
+      },
+      {
+        "command": "agenverse.refactorFile",
+        "title": "Review, Refactor and Document This File",
+        "category": "AgenVerse",
+        "icon": "$(wand)"
       }
     ],
     "menus": {
@@ -346,6 +354,10 @@
         {
           "command": "agenverse.askAboutSelection",
           "when": "agenverse.connected"
+        },
+        {
+          "command": "agenverse.refactorFile",
+          "when": "resourceScheme == file"
         }
       ],
       "view/title": [
@@ -507,6 +519,11 @@
           "command": "agenverse.rejectCurrentDiff",
           "when": "isInDiffEditor && resourceScheme == agenverse-change",
           "group": "navigation@2"
+        },
+        {
+          "command": "agenverse.refactorFile",
+          "when": "resourceScheme == file",
+          "group": "navigation@0"
         }
       ],
       "editor/context": [
@@ -514,6 +531,18 @@
           "command": "agenverse.askAboutSelection",
           "when": "editorHasSelection && agenverse.connected",
           "group": "9_agenverse@1"
+        },
+        {
+          "command": "agenverse.refactorFile",
+          "when": "resourceScheme == file",
+          "group": "9_agenverse@0"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "agenverse.refactorFile",
+          "when": "resourceScheme == file && !explorerResourceIsFolder",
+          "group": "9_agenverse@0"
         }
       ]
     },
