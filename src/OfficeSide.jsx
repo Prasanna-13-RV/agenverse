@@ -5,6 +5,8 @@ import { useOfficeImages } from './office-images.js';
 import { ImageInput, SessionPrompt } from './OfficeCabins.jsx';
 import { clientLabel, externalCabins, externalCabinView, folderOf } from './office-sessions.js';
 import { Chat } from './OfficeChat.jsx';
+import { CabinAgentTree } from './CabinAgentTree.js';
+import { missionsForCabin, officeForCabin } from './office-filter.js';
 
 function Question({ item, cabin, focusAgent, toast }) {
   const [answer, setAnswer] = useState('');
@@ -34,7 +36,7 @@ function Approval({ item, cabin, focusAgent }) {
     <div className="row"><button className="btn btn-primary btn-small" type="button" disabled={pending} onClick={() => decide('approve')}>Approve once</button><button className="btn btn-danger btn-small" type="button" disabled={pending} onClick={() => decide('reject')}>Reject</button><button className="btn btn-small" type="button" onClick={() => focusAgent(item.agentId)}>Show agent</button></div><p className="activity" role="alert">{error}</p></article>;
 }
 
-function Inbox({ state, focusAgent, toast }) {
+function Inbox({ state, focusAgent, toast, scoped }) {
   const items = [...state.questions.map((entry) => ({ ...entry, type: 'q' })), ...state.approvals.map((entry) => ({ ...entry, type: 'a' }))].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const counts = state.approvals.reduce((all, item) => ({ ...all, [item.risk]: (all[item.risk] || 0) + 1 }), {});
   const decideAll = async (decision) => {
@@ -48,7 +50,7 @@ function Inbox({ state, focusAgent, toast }) {
     try { for (const id of new Set(state.approvals.map((item) => item.missionId))) await api(`/api/missions/${encodeURIComponent(id)}/auto`, { method: 'POST', body: { enabled: true } }); toast('Auto mode is on.'); } catch (error) { toast(error.message, 'error'); }
   };
   return <div id="view-inbox">
-    {state.approvals.length > 0 && <div className="approve-bar"><span><strong>{state.approvals.length} approval{state.approvals.length === 1 ? '' : 's'} waiting</strong><small className="activity"> {Object.entries(counts).map(([risk, count]) => `${count} ${risk}`).join(', ')}</small></span><span className="row"><button className="btn btn-primary btn-small" type="button" onClick={() => decideAll('approve')}>Approve all</button><button className="btn btn-danger btn-small" type="button" onClick={() => decideAll('reject')}>Reject all</button><button className="btn btn-small" type="button" title="Approve MCP calls automatically from now on" onClick={auto}>Auto mode</button></span></div>}
+    {state.approvals.length > 0 && <div className="approve-bar"><span><strong>{state.approvals.length} approval{state.approvals.length === 1 ? '' : 's'} waiting</strong><small className="activity"> {Object.entries(counts).map(([risk, count]) => `${count} ${risk}`).join(', ')}</small></span><span className="row">{!scoped && <><button className="btn btn-primary btn-small" type="button" onClick={() => decideAll('approve')}>Approve all</button><button className="btn btn-danger btn-small" type="button" onClick={() => decideAll('reject')}>Reject all</button></>}<button className="btn btn-small" type="button" title="Approve MCP calls automatically from now on" onClick={auto}>Auto mode</button></span></div>}
     {!items.length && <div className="empty">Nothing needs you right now. Questions and approval requests from any agent will appear here.</div>}
     {items.map((item) => { const cabin = state.cabins.find((entry) => entry.id === item.cabinId) || (item.cabinName ? { name: item.cabinName } : null); return item.type === 'q' ? <Question key={`q-${item.id}`} item={item} cabin={cabin} focusAgent={focusAgent} toast={toast} /> : <Approval key={`a-${item.id}`} item={item} cabin={cabin} focusAgent={focusAgent} />; })}
   </div>;
@@ -66,6 +68,15 @@ function Live({ state, selectedAgent, focusAgent }) {
 }
 
 function Agent({ state, selectedAgent, focusAgent, showLogs, toast, stopMission }) {
+  const cabins = [...state.cabins, ...taskCabins(state)];
+  return <div className="agent-view">
+    {cabins.length ? cabins.map((cabin) => <section key={cabin.id} className="agent-cabin"><h3>{cabin.name}</h3><CabinAgentTree agents={cabin.agents} selectedAgentId={selectedAgent} onSelectAgent={focusAgent} /></section>) : <div className="empty">No agents in this cabin yet.</div>}
+    {selectedAgent && <AgentDetails state={state} selectedAgent={selectedAgent} focusAgent={focusAgent} showLogs={showLogs} toast={toast} stopMission={stopMission} />}
+    {!selectedAgent && cabins.length > 0 && <p className="activity">Select an agent to see its task, activity and available actions.</p>}
+  </div>;
+}
+
+function AgentDetails({ state, selectedAgent, focusAgent, showLogs, toast, stopMission }) {
   const foundCabin = [...state.cabins, ...taskCabins(state)].find((cabin) => cabin.agents.some((agent) => agent.id === selectedAgent));
   const agent = foundCabin?.agents.find((entry) => entry.id === selectedAgent);
   const [text, setText] = useState('');
@@ -124,13 +135,14 @@ function Logs({ state, selectedCabin, target, scroller, active }) {
     if (newTarget) lastTarget.current = target;
     api('/api/missions').then((list) => {
       if (!live) return;
-      setMissions(list);
-      setCurrent((old) => (newTarget && target.missionId) || old || state.cabins.find((cabin) => cabin.id === selectedCabin)?.missionId || state.cabins.find((cabin) => cabin.missionId)?.missionId || list[0]?.id || '');
-      if (newTarget && target.agentId) setAgent(target.agentId);
-      if (!list.length) setSummary('No tasks have run yet.');
+      const available = missionsForCabin(list, selectedCabin);
+      setMissions(available);
+      setCurrent((old) => (newTarget && available.some((mission) => mission.id === target.missionId) && target.missionId) || (available.some((mission) => mission.id === old) && old) || available[0]?.id || '');
+      if (newTarget && target.agentId && available.some((mission) => mission.id === target.missionId)) setAgent(target.agentId);
+      if (!available.length) setSummary('No tasks have run in this selection yet.');
     }).catch((error) => { if (live) setSummary(error.message); });
     return () => { live = false; };
-  }, [target, active]);
+  }, [target, active, selectedCabin, state.cabins.map((cabin) => cabin.missionId).join(','), (state.sessionTasks || []).map((task) => task.missionId).join(',')]);
   useEffect(() => {
     if (!current || !active) return;
     let live = true;
@@ -149,10 +161,11 @@ function Logs({ state, selectedCabin, target, scroller, active }) {
   }, [current, scroller, active]);
   useEffect(() => { setExpanded(new Set()); }, [current]);
   useLayoutEffect(() => { if (follow && atBottom.current && scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight; }, [data, follow, scroller]);
-  const entries = (data?.log || []).filter((entry) => !hidden.includes(entry.kind) && (!agent || entry.agentId === agent));
-  return <div id="view-logs" className="logs"><div className="log-tools"><select aria-label="Mission" id="log-mission" value={current} onChange={(event) => { setCurrent(event.target.value); setData(null); setAgent(''); }}>{missions.map((mission) => <option key={mission.id} value={mission.id}>{mission.cabinName} · {mission.status} · {mission.request.slice(0, 40)}</option>)}</select><select aria-label="Filter by agent" value={agent} onChange={(event) => setAgent(event.target.value)}><option value="">All agents</option>{(data?.agents || []).map((entry) => <option key={entry.id} value={entry.id}>{entry.role} ({shortModel(entry.model)})</option>)}</select><label className="check" style={{ margin: 0 }}><input type="checkbox" id="log-follow" checked={follow} onChange={(event) => setFollow(event.target.checked)} /><span>Follow</span></label></div>
+  const visibleData = data?.id === current ? data : null;
+  const entries = (visibleData?.log || []).filter((entry) => !hidden.includes(entry.kind) && (!agent || entry.agentId === agent));
+  return <div id="view-logs" className="logs"><div className="log-tools"><select aria-label="Mission" id="log-mission" value={current} onChange={(event) => { setCurrent(event.target.value); setData(null); setAgent(''); }}>{missions.map((mission) => <option key={mission.id} value={mission.id}>{mission.cabinName} · {mission.status} · {mission.request.slice(0, 40)}</option>)}</select><select aria-label="Filter by agent" value={agent} onChange={(event) => setAgent(event.target.value)}><option value="">All agents</option>{(visibleData?.agents || []).map((entry) => <option key={entry.id} value={entry.id}>{entry.role} ({shortModel(entry.model)})</option>)}</select><label className="check" style={{ margin: 0 }}><input type="checkbox" id="log-follow" checked={follow} onChange={(event) => setFollow(event.target.checked)} /><span>Follow</span></label></div>
     <div className="kind-filter" role="group" aria-label="Filter by kind">{KINDS.map(([kind, label]) => <label key={kind} className="chip kind"><input type="checkbox" checked={!hidden.includes(kind)} onChange={(event) => setHidden((old) => event.target.checked ? old.filter((value) => value !== kind) : [...old, kind])} />{label}</label>)}</div>
-    <p className="activity">{summary || (data && `${entries.length} of ${data.log.length} entries · ${data.status}`)}</p><ol className="log-list">{data && !entries.length && <li className="empty">Nothing to show for these filters yet.</li>}{entries.map((entry) => { const head = <span className="log-head"><time dateTime={entry.t}>{new Date(entry.t).toLocaleTimeString([], { hour12: false })}</time><span className="log-icon" aria-hidden="true">{ICON[entry.kind] || '•'}</span>{entry.role && <b>{entry.role}</b>}<span className="log-text">{entry.text}</span></span>; return <li key={entry.n} className="log-entry" data-kind={entry.kind}>{entry.detail ? <details open={expanded.has(entry.n)} onToggle={(event) => { const isOpen = event.currentTarget.open; if (isOpen !== expanded.has(entry.n)) setExpanded((old) => { const next = new Set(old); if (isOpen) next.add(entry.n); else next.delete(entry.n); return next; }); }}><summary>{head}</summary><pre className="detail">{entry.detail}</pre></details> : head}</li>; })}</ol></div>;
+    <p className="activity">{summary || (visibleData && `${entries.length} of ${visibleData.log.length} entries · ${visibleData.status}`)}</p><ol className="log-list">{visibleData && !entries.length && <li className="empty">Nothing to show for these filters yet.</li>}{entries.map((entry) => { const head = <span className="log-head"><time dateTime={entry.t}>{new Date(entry.t).toLocaleTimeString([], { hour12: false })}</time><span className="log-icon" aria-hidden="true">{ICON[entry.kind] || '•'}</span>{entry.role && <b>{entry.role}</b>}<span className="log-text">{entry.text}</span></span>; return <li key={entry.n} className="log-entry" data-kind={entry.kind}>{entry.detail ? <details open={expanded.has(entry.n)} onToggle={(event) => { const isOpen = event.currentTarget.open; if (isOpen !== expanded.has(entry.n)) setExpanded((old) => { const next = new Set(old); if (isOpen) next.add(entry.n); else next.delete(entry.n); return next; }); }}><summary>{head}</summary><pre className="detail">{entry.detail}</pre></details> : head}</li>; })}</ol></div>;
 }
 
 function Sessions({ state, sessions, error, expandedId, toast }) {
@@ -169,7 +182,7 @@ function Sessions({ state, sessions, error, expandedId, toast }) {
   useEffect(() => { if (expandedId) { setExpanded((v) => ({ ...v, [expandedId.id]: true })); void load(expandedId.id); cards.current.get(expandedId.id)?.scrollIntoView({ block: 'nearest' }); } }, [expandedId]);
   useEffect(() => { for (const session of sessions) if (expandedRef.current[session.id]) void load(session.id); }, [sessions]);
   const icons = { user: '👤', message: '💬', tool: '⚙', approval: '🛡', status: '•' };
-  return <div className="external"><p className="activity">Copilot sessions open in Android Studio, VS Code or the Copilot CLI on this laptop. Answer their questions in the app itself. When a session is idle you can send it a prompt: AgenVerse continues the conversation on a reviewed copy of its folder.</p><div className="ext-list">{error ? <div className="notice" data-tone="error">{error}</div> : !sessions.length ? <div className="empty">No other Copilot sessions are open right now.</div> : sessions.map((session) => { const view = views.get(session.id); const task = view?.task; return <details key={session.id} ref={(node) => { if (node) cards.current.set(session.id, node); else cards.current.delete(session.id); }} className="ext-card" data-state={session.state} data-id={session.id} open={Boolean(expanded[session.id])} onToggle={(event) => { const open = event.currentTarget.open; if (open !== Boolean(expanded[session.id])) { setExpanded((v) => ({ ...v, [session.id]: open })); if (open) void load(session.id); } }}>
+  return <div className="external session-view"><header className="session-heading"><h3>Copilot sessions</h3><span className="chip">{sessions.length} open</span></header><p className="activity">Sessions from Android Studio, VS Code and Copilot CLI. Answer questions in their original app; idle sessions can be continued on a reviewed copy.</p><div className="ext-list">{error ? <div className="notice" data-tone="error">{error}</div> : !sessions.length ? <div className="empty">No external Copilot sessions in this selection. Choose All cabins to see every session.</div> : sessions.map((session) => { const view = views.get(session.id); const task = view?.task; return <details key={session.id} ref={(node) => { if (node) cards.current.set(session.id, node); else cards.current.delete(session.id); }} className="ext-card" data-state={session.state} data-id={session.id} open={Boolean(expanded[session.id])} onToggle={(event) => { const open = event.currentTarget.open; if (open !== Boolean(expanded[session.id])) { setExpanded((v) => ({ ...v, [session.id]: open })); if (open) void load(session.id); } }}>
     <summary><span className="top"><span className="dot" data-state={session.state} /><strong title={session.cwd}>{folderOf(session)}</strong><span className="chip">{clientLabel(session.client)}</span><span className="chip" data-state={session.state}>{{ working: 'Working', waiting: 'Needs you there', idle: 'Idle' }[session.state] || session.state}</span></span><span className="ext-title">{session.title}</span><small className="activity">{timeAgo(session.updatedAt)}{session.lastActivity ? ` · ${session.lastActivity}` : ''}{task ? ` · AgenVerse follow-up: ${MISSION_LABEL[task.status] || task.status}` : ''}</small></summary>
     {session.cwd && <p className="activity ext-path">{session.cwd}</p>}
     {view?.promptable ? <SessionPrompt view={view} toast={toast} /> : session.state === 'idle' && task && (['starting', 'running'].includes(task.status) || task.changes > 0) && <p className="activity">AgenVerse is already working on this session{task.changes ? ' and its changes wait for your review' : ''}.</p>}
@@ -178,12 +191,13 @@ function Sessions({ state, sessions, error, expandedId, toast }) {
 }
 
 export function SideContent({ tab, state, selectedAgent, selectedCabin, focusAgent, showLogs, toast, stopMission, logTarget, sessions, sessionError, expandedSession, scroller }) {
+  const { state: scoped, sessions: scopedSessions } = officeForCabin(state, sessions, selectedCabin);
   return <>
-    <div hidden={tab !== 'inbox'}><Inbox state={state} focusAgent={focusAgent} toast={toast} /></div>
-    {tab === 'live' && <Live state={state} selectedAgent={selectedAgent} focusAgent={focusAgent} />}
-    <div hidden={tab !== 'agent'}><Agent state={state} selectedAgent={selectedAgent} focusAgent={focusAgent} showLogs={showLogs} toast={toast} stopMission={stopMission} /></div>
-    <div hidden={tab !== 'chat'}><Chat state={state} selectedCabin={selectedCabin} scroller={scroller} active={tab === 'chat'} /></div>
-    <div hidden={tab !== 'logs'}><Logs state={state} selectedCabin={selectedCabin} target={logTarget} scroller={scroller} active={tab === 'logs'} /></div>
-    <div hidden={tab !== 'sessions'}><Sessions state={state} sessions={sessions} error={sessionError} expandedId={expandedSession} toast={toast} /></div>
+    <div hidden={tab !== 'inbox'}><Inbox state={scoped} scoped={Boolean(selectedCabin)} focusAgent={focusAgent} toast={toast} /></div>
+    {tab === 'live' && <Live state={scoped} selectedAgent={selectedAgent} focusAgent={focusAgent} />}
+    <div hidden={tab !== 'agent'}><Agent state={scoped} selectedAgent={selectedAgent} focusAgent={focusAgent} showLogs={showLogs} toast={toast} stopMission={stopMission} /></div>
+    <div hidden={tab !== 'chat'}><Chat key={selectedCabin || 'all'} state={scoped} selectedCabin={selectedCabin} scroller={scroller} active={tab === 'chat'} /></div>
+    <div hidden={tab !== 'logs'}><Logs key={selectedCabin || 'all'} state={scoped} selectedCabin={selectedCabin} target={logTarget} scroller={scroller} active={tab === 'logs'} /></div>
+    <div hidden={tab !== 'sessions'}><Sessions state={scoped} sessions={scopedSessions} error={sessionError} expandedId={expandedSession} toast={toast} /></div>
   </>;
 }

@@ -666,9 +666,34 @@ export function HelpPage() {
           <li>In <a href="/settings.html">Settings</a>, check Copilot, choose the Chief model and enable the MCP servers your cabin needs. Select local folders, GitLab, or both under “Where may agents make changes?”. Folders cannot overlap. GitLab also requires an enabled GitLab MCP server.</li>
           <li>Optionally create reusable instructions in <a href="/skills.html">Skills</a>, then select them in the cabin’s settings. For Jira test cases, specify the exact issue type and required fields in a skill. Enable your Jira MCP server too.</li>
           <li>In the <a href="/">Office</a>, choose <strong>New task</strong>, select a cabin and describe the work. A new task starts fresh agents; earlier task logs remain.</li>
-          <li>Watch the Live and Logs tabs. Answer questions and review approvals in the Inbox. For a local workspace, review staged changes before applying or rejecting them.</li>
+          <li>Watch the task in Live, inspect its Chat or Logs, and respond to questions or approvals in Inbox. For a local workspace, review staged changes before applying or rejecting them.</li>
           <li>Use <strong>Message</strong> to add instructions to a running task, or <strong>Continue</strong> to follow up after it finishes or fails. These continue the same requirement rather than starting a new task.</li>
         </ol></section>
+        <section className="section"><h2>Office navigation</h2>
+          <p>The left <strong>Cabins</strong> panel lists your AgenVerse cabins. Select a cabin card or its name to focus that cabin in the office; its status and available task actions are shown on the card. Use <strong>New task</strong> on an available cabin to start work there. The panel also lists detected sessions from other apps under <strong>Apps on this laptop</strong>, when any are available.</p>
+          <p>Use the cabin selector at the top of the right <strong>Activity</strong> panel to see one cabin&apos;s information, or choose <strong>All cabins</strong> for the office-wide view. The main Inbox button also opens the office-wide inbox. Bulk approval actions are available only in the office-wide view.</p>
+          <p>The Activity panel is organized by tabs:</p>
+          <ul>
+            <li><strong>Inbox</strong> collects agent questions and tool approval requests across cabins. Answer or approve them here; an external app’s own session questions must be answered in that app.</li>
+            <li><strong>Live</strong> shows active tasks grouped by cabin and the agents working on them, along with recent activity.</li>
+            <li><strong>Chat</strong> shows the recorded conversation and process events for a selected task.</li>
+            <li><strong>Agent</strong> shows the latest task&apos;s agent hierarchy and the selected agent’s details, with messaging or continuation when available.</li>
+            <li><strong>Logs</strong> provides the task event log with agent and event-type filters.</li>
+            <li><strong>Sessions</strong> lists Copilot sessions detected in other apps and their recent activity.</li>
+          </ul>
+        </section>
+        <section className="section"><h2>Chat and task process</h2>
+          <p>Chat is a view of recorded task events, not a message composer. Choose a task from the selector to inspect its conversation. New events are refreshed while Chat is open. Messages can include your request, agent creation and coordination, tool or MCP activity, results, questions, approvals, errors and review events.</p>
+          <p>Select a chat bubble to open the <strong>What happened so far</strong> tab. It shows the delegation/coordination chain and event timeline up to the selected entry. Return to <strong>Conversation</strong> to choose another message. The chain is built from recorded delegation and handoff events, so it may not show every internal step or thought. To send an instruction during a task, select an agent and use <strong>Message</strong>; use <strong>New task</strong> to begin separate work.</p>
+        </section>
+        <section className="section"><h2>Agent hierarchy</h2>
+          <p>The Chief is the lead agent at depth 0. It can delegate work to helper agents, which can delegate further up to three levels below the Chief. The Agent tab shows the recorded parent-child relationships as a tree for the selected cabin. Agents whose parent is unavailable are listed separately. Select an agent to see its task, model, activity, result and log link when available.</p>
+          <p>Delegation is created as the Chief plans the task; the hierarchy is not a manually managed org chart. Agents can coordinate through recorded handoffs, but a logged handoff does not prove the recipient read or completed the message. More agents do not guarantee better results.</p>
+        </section>
+        <section className="section"><h2>Sessions in other apps</h2>
+          <p>The Sessions tab and the <strong>Apps on this laptop</strong> cards show detected Copilot sessions from Android Studio, VS Code and the Copilot CLI. Cards identify the project folder, app and session state. Expand a session in Sessions to view recent activity; use <strong>Recent activity</strong> on a cabin card to open that session there.</p>
+          <p>If a session is waiting for an answer or approval, respond in its original app. When a session is idle and eligible, its card lets you send a prompt: AgenVerse continues the conversation using a reviewed copy of the folder. This follow-up is handled by AgenVerse and does not appear as a follow-up in the original app. You can monitor its status, review available changes, and stop or clear the follow-up from its card. A follow-up may remain listed while it is working or waiting for changes to be reviewed, even if the original app session closes.</p>
+        </section>
         <section className="section"><h2>Agents, history and memory</h2>
           <p>Select an agent to see its work, send a message or delete it from the cabin. Deleting a running agent requests a stop for it and its delegated agents; deleting the Chief stops the task. Task logs remain.</p>
           <p><strong>Clear memory</strong> permanently removes the cabin’s recorded task history, logs and recorded Copilot sessions. Stop the task and resolve pending staged changes first. Cabin settings, skills, project files and external Jira or GitLab changes are not deleted. Only sessions recorded in the retained AgenVerse mission history can be identified; older unrecorded sessions or data held by other tools are not cleared.</p>

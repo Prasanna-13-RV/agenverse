@@ -379,6 +379,25 @@ details.agent-history summary { cursor: pointer; padding: 8px 0; }
 .tabs .btn-small { margin-left: auto; flex: none; }
 .tabs .btn-small + .btn-small { margin-left: 0; }
 .tab { padding: 8px 8px; font-size: 13px; white-space: nowrap; }
+.activity-header { display: flex; align-items: flex-end; min-width: 0; border-bottom: 1px solid var(--line); }
+.activity-header .tabs { flex: 1; min-width: 0; overflow-x: auto; border: 0; }
+.activity-controls { display: flex; gap: 4px; padding: 6px; flex: none; }
+.cabin-switcher { display: flex; gap: 6px; padding: 10px 12px; overflow-x: auto; border-bottom: 1px solid var(--line); }
+.cabin-switcher button, .chat-tabs button { flex: none; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); color: var(--muted); cursor: pointer; white-space: nowrap; }
+.cabin-switcher button[aria-pressed="true"], .chat-tabs button[aria-selected="true"] { border-color: var(--brass-strong); color: var(--cream); }
+.chat-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.chat-tabs button:disabled { opacity: .5; cursor: default; }
+.session-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 12px 0 6px; }
+.session-view .ext-list { gap: 10px; margin-top: 12px; }
+.session-view .ext-card { padding: 12px; }
+.session-view .ext-card[open] { background: var(--raised); }
+.session-view .ext-card summary { gap: 7px; }
+.agent-cabin { margin: 12px 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255, 255, 255, .03); }
+.agent-cabin h3 { margin: 0 0 6px; }
+.agent-tree h4 { margin: 0 0 8px; color: var(--muted); font-size: 12px; }
+.agent-tree p { margin: 8px 0; color: var(--muted); font-size: 12px; }
+.agent-tree-node { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); color: var(--text); font: inherit; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.agent-tree-node:hover, .agent-tree-node[aria-current="true"] { border-color: var(--brass-strong); }
 .ext-list { display: grid; gap: 8px; margin-top: 8px; }
 .ext-card { border: 1px solid var(--line); border-radius: 11px; background: rgba(255, 255, 255, .03); padding: 9px 11px; }
 .ext-card[data-state="waiting"] { border-color: var(--waiting); }
@@ -418,6 +437,7 @@ details.agent-history summary { cursor: pointer; padding: 8px 0; }
 .chat-selected { display: flex; flex-direction: column; gap: 4px; padding: 8px; border-radius: 8px; background: rgba(255, 255, 255, .05); }
 .chat-process .timeline { margin: 0; padding-left: 0; list-style: none; font-size: 12px; }
 .chat-process .timeline li[data-current] { color: var(--brass-strong); font-weight: 700; }
+.chat > .chat-process { position: static; max-height: none; margin-top: 0; box-shadow: none; }
 .camera-banner { position: absolute; z-index: 12; left: 50%; top: 70px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 8px 12px; border: 1px solid var(--failed); border-radius: 10px; background: #3a2422; box-shadow: var(--shadow); }
 .camera-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--failed); animation: camera-pulse 1.2s ease-in-out infinite; }
 @keyframes camera-pulse { 50% { opacity: .35; } }
